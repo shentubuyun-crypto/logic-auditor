@@ -107,11 +107,11 @@ printf '发布 <- 主站, 镜像 [or] [target]\n' | node agent-cli.js observe - 
 
 ## 近期更新摘要
 
-> 完整引擎算法细节、v1.2–v1.11.0 历史记录与兼容性契约已归档至 [CHANGELOG.md](./CHANGELOG.md)。
+> 完整引擎算法细节、v1.2–v1.11.1 历史记录与兼容性契约已归档至 [CHANGELOG.md](./CHANGELOG.md)。
 
-### v1.11.0 更新（真实部署/CI 配置自动抽图与「疑似」排障）
-- **Docker Compose & GitHub Actions 自动解析**：直接导入或粘贴 `docker-compose.yml` / `.github/workflows/*.yml`（网页、CLI `dsl`/`observe`/`diff` 与 MCP 全支持），自动提取 `depends_on` / `links` / `needs` 与网络/Runner 分组，告别易过期的手工图。
-- **「疑似（慢/异常）」软聚焦排障**：在 `可用 / 不可用` 之外新增第 4 档「疑似」（CLI `--suspect` / MCP `suspect`），不做武断硬排除，优先把能解释慢/超时节点的嫌疑排到前面并聚焦二分。
+### v1.11–v1.11.1 更新（真实部署/CI 配置自动抽图与「疑似」排障）
+- **Docker Compose & GitHub Actions 自动解析**：导入或直接粘贴 `docker-compose.yml` / `.github/workflows/*.yml` 自动转为依赖图（网页、CLI `dsl`/`observe`/`diff` 与 MCP 全支持），提取 `depends_on` / `links` / `needs` 与网络/Runner 分组；遇到 `<<:` / `*alias` / `extends` 锚点复用时主动警告并提示先执行 `docker compose config > full.yml`（另注：`depends_on` 主要声明启动顺序，不一定代表运行时硬依赖）；导入配置自动改用宕机/磁盘满/网络中断等服务措辞。
+- **「疑似（慢/异常）」软聚焦排障**：在 `可用 / 不可用` 之外新增第 4 档「疑似」（CLI `--suspect` / MCP `suspect`），不做武断硬排除，优先把能解释慢/超时节点的嫌疑排到前面并聚焦二分；若因入口标成硬「可用」导致无法解释疑似点，网页与 CLI 均主动提示改标入口为「疑似」。
 
 ### v1.10–v1.10.1 更新（单点故障溯源、逐步排查与预算探针）
 - **「溯源（Trace）」面板与 `observe.js`**（最适合协作流程、服务/CI 流水线与电路）：逐步排查置顶（如发版流程最多 4 次 / 平均 2.7 次）、支持「预算有限只装 1/2/3 个」最优探针、平时一次装齐固定监控（基于传感器布置最小命中集，Frisk & Krysander）及手术预览定位对比；同步新增 `agent-cli.js observe` 与只读 MCP 工具 `observe_dependencies`。

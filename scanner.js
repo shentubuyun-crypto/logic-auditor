@@ -2090,24 +2090,48 @@
     }
 
     var title = '';
+    var unexp = { merges: 0, aliases: 0, extends: 0, includes: 0 };
+    function noteFlowUnexp(obj) {
+      if (!obj) return;
+      Object.keys(obj).forEach(function (k) {
+        if (k === '<<') unexp.merges++;
+        else if (k === 'extends') unexp.extends++;
+        var v = obj[k];
+        if (typeof v === 'string') {
+          if (isYamlAlias(v)) unexp.aliases++;
+          else if (v[0] === '[') parseYamlFlowList(v).forEach(function (x) { if (isYamlAlias(x)) unexp.aliases++; });
+          else if (v[0] === '{') noteFlowUnexp(parseYamlFlowMap(v));
+        }
+      });
+    }
     if (kind === 'docker-compose') {
       var svcNets = Object.create(null), netCounts = Object.create(null);
       var addSvcNet = function (svc, net) {
         net = unquoteYaml(net);
-        if (!net || net === '<<' || isYamlAlias(net) || isYamlAnchorOnly(net)) return;
+        if (net === '<<') { unexp.merges++; return; }
+        if (isYamlAlias(net)) { unexp.aliases++; return; }
+        if (!net || isYamlAnchorOnly(net)) return;
         svcNets[svc] = svcNets[svc] || [];
         if (svcNets[svc].indexOf(net) < 0) {
           svcNets[svc].push(net);
           netCounts[net] = (netCounts[net] || 0) + 1;
         }
       };
+      var addDepTracked = function (svc, dep) {
+        var clean = unquoteYaml(dep);
+        if (clean === '<<') { unexp.merges++; return; }
+        if (isYamlAlias(clean)) { unexp.aliases++; return; }
+        addDep(svc, clean);
+      };
       var inServices = false, svcIndent = -1, curSvc = '', propIndent = -1;
       for (var i = 0; i < lines.length; i++) {
         var L = lines[i], ind = L.indent, txt = L.text;
         if (ind === 0) {
           var topM = txt.match(/^([^:#][^:]*?)\s*:\s*(.*)$/);
-          if (topM && unquoteYaml(topM[1]) === 'name' && topM[2]) title = unquoteYaml(topM[2]);
-          inServices = !!(topM && unquoteYaml(topM[1]) === 'services');
+          var topKey = topM ? unquoteYaml(topM[1]) : '';
+          if (topKey === 'name' && topM[2]) title = unquoteYaml(topM[2]);
+          if (topKey === 'include') unexp.includes++;
+          inServices = (topKey === 'services');
           svcIndent = -1; curSvc = ''; propIndent = -1;
           continue;
         }
@@ -2117,12 +2141,16 @@
           var sm = txt.match(/^([^:#\-][^:]*?)\s*:\s*(.*)$/);
           if (!sm) { curSvc = ''; continue; }
           var sname = unquoteYaml(sm[1]);
-          if (!sname || sname === '<<' || sname.indexOf('x-') === 0) { curSvc = ''; continue; }
+          if (sname === '<<') { unexp.merges++; curSvc = ''; continue; }
+          if (!sname || sname.indexOf('x-') === 0) { curSvc = ''; continue; }
           curSvc = sname; propIndent = -1;
           ensureNode(curSvc);
           svcNets[curSvc] = svcNets[curSvc] || [];
-          var inlineSvc = sm[2] && sm[2].trim()[0] === '{' ? parseYamlFlowMap(sm[2].trim()) : null;
+          var svcVal = sm[2] ? sm[2].trim() : '';
+          if (isYamlAlias(svcVal)) unexp.aliases++;
+          var inlineSvc = svcVal && svcVal[0] === '{' ? parseYamlFlowMap(svcVal) : null;
           if (inlineSvc) {
+            noteFlowUnexp(inlineSvc);
             ['depends_on', 'links', 'volumes_from'].forEach(function (dk) {
               var dv = inlineSvc[dk]; if (!dv) return;
               var stripA = function (x) { x = unquoteYaml(x); return (dk !== 'depends_on' && x.indexOf(':') > 0) ? x.split(':')[0].trim() : x; };
@@ -2149,6 +2177,14 @@
         var pm = txt.match(/^([^:#\-][^:]*?)\s*:\s*(.*)$/);
         if (!pm) continue;
         var pkey = unquoteYaml(pm[1]), pval = pm[2].trim();
+        if (pkey === '<<') {
+          unexp.merges++;
+          continue;
+        }
+        if (pkey === 'extends') {
+          unexp.extends++;
+          continue;
+        }
         if (pkey === 'depends_on' || pkey === 'links' || pkey === 'volumes_from') {
           var stripAlias = function (rawItem) {
             var clean = unquoteYaml(rawItem);
@@ -2157,21 +2193,24 @@
           };
           if (pval && pval[0] === '[') {
             var fl = readFlowList(i, pval); i = fl.endIdx;
-            fl.items.forEach(function (item) { addDep(curSvc, stripAlias(item)); });
+            fl.items.forEach(function (item) { addDepTracked(curSvc, stripAlias(item)); });
           } else if (pval && pval[0] === '{') {
             var fm = readFlowMap(i, pval); i = fm.endIdx;
-            if (fm.map) Object.keys(fm.map).forEach(function (depK) {
-              addDep(curSvc, stripAlias(depK));
-              if (pkey === 'depends_on' && fm.map[depK] && fm.map[depK][0] === '{') {
-                var subM = parseYamlFlowMap(fm.map[depK]);
-                if (subM && subM.condition) {
-                  var ndF = ensureNode(curSvc), tagF = depK + ' (' + unquoteYaml(subM.condition) + ')';
-                  ndF.note = ndF.note ? (ndF.note.indexOf(tagF) < 0 ? ndF.note + ', ' + tagF : ndF.note) : 'depends_on: ' + tagF;
+            if (fm.map) {
+              noteFlowUnexp(fm.map);
+              Object.keys(fm.map).forEach(function (depK) {
+                addDep(curSvc, stripAlias(depK));
+                if (pkey === 'depends_on' && fm.map[depK] && fm.map[depK][0] === '{') {
+                  var subM = parseYamlFlowMap(fm.map[depK]);
+                  if (subM && subM.condition) {
+                    var ndF = ensureNode(curSvc), tagF = depK + ' (' + unquoteYaml(subM.condition) + ')';
+                    ndF.note = ndF.note ? (ndF.note.indexOf(tagF) < 0 ? ndF.note + ', ' + tagF : ndF.note) : 'depends_on: ' + tagF;
+                  }
                 }
-              }
-            });
+              });
+            }
           } else if (pval && !isYamlBlockScalar(pval) && !isYamlAnchorOnly(pval)) {
-            addDep(curSvc, stripAlias(pval));
+            addDepTracked(curSvc, stripAlias(pval));
           } else {
             var childIndent = -1, curDep = '';
             while (isSeqOrChild(lines[i + 1], propIndent)) {
@@ -2179,12 +2218,13 @@
               var cL = lines[i];
               if (childIndent < 0) childIndent = cL.indent;
               if (cL.text.indexOf('- ') === 0) {
-                addDep(curSvc, stripAlias(cL.text.slice(2)));
+                addDepTracked(curSvc, stripAlias(cL.text.slice(2)));
               } else if (cL.indent === childIndent) {
                 var dm = cL.text.match(/^([^:#\-][^:]*?)\s*:\s*(.*)$/);
                 if (dm) {
                   curDep = unquoteYaml(dm[1]);
-                  if (curDep && curDep !== '<<') addDep(curSvc, curDep);
+                  if (curDep === '<<') unexp.merges++;
+                  else if (curDep) addDepTracked(curSvc, curDep);
                 }
               } else if (pkey === 'depends_on' && curDep) {
                 var cm = cL.text.match(/^condition\s*:\s*(.+)$/);
@@ -2197,6 +2237,7 @@
             }
           }
         } else if (pkey === 'network_mode') {
+          if (isYamlAlias(pval)) unexp.aliases++;
           var nm = unquoteYaml(pval).match(/^service:(.+)$/);
           if (nm) addDep(curSvc, nm[1].trim());
         } else if (pkey === 'networks') {
@@ -2205,7 +2246,10 @@
             nfl.items.forEach(function (x) { addSvcNet(curSvc, x); });
           } else if (pval && pval[0] === '{') {
             var nfm = readFlowMap(i, pval); i = nfm.endIdx;
-            if (nfm.map) Object.keys(nfm.map).forEach(function (k) { addSvcNet(curSvc, k); });
+            if (nfm.map) {
+              noteFlowUnexp(nfm.map);
+              Object.keys(nfm.map).forEach(function (k) { if (k !== '<<') addSvcNet(curSvc, k); });
+            }
           } else if (pval && !isYamlBlockScalar(pval) && !isYamlAnchorOnly(pval)) {
             addSvcNet(curSvc, pval);
           } else {
@@ -2231,6 +2275,12 @@
         if (pick) nd.group = 'net:' + pick;
       });
     } else if (kind === 'github-actions') {
+      var addJobDep = function (job, dep) {
+        var clean = unquoteYaml(dep);
+        if (clean === '<<') { unexp.merges++; return; }
+        if (isYamlAlias(clean)) { unexp.aliases++; return; }
+        addDep(job, clean);
+      };
       var inJobs = false, jobIndent = -1, curJob = '', jPropIndent = -1;
       for (var j = 0; j < lines.length; j++) {
         var J = lines[j], jInd = J.indent, jTxt = J.text;
@@ -2247,11 +2297,15 @@
           var jm = jTxt.match(/^([^:#\-][^:]*?)\s*:\s*(.*)$/);
           if (!jm) { curJob = ''; continue; }
           var jid = unquoteYaml(jm[1]);
-          if (!jid || jid === '<<') { curJob = ''; continue; }
+          if (jid === '<<') { unexp.merges++; curJob = ''; continue; }
+          if (!jid) { curJob = ''; continue; }
           curJob = jid; jPropIndent = -1;
           ensureNode(curJob);
-          var inlineJob = jm[2] && jm[2].trim()[0] === '{' ? parseYamlFlowMap(jm[2].trim()) : null;
+          var jobVal = jm[2] ? jm[2].trim() : '';
+          if (isYamlAlias(jobVal)) unexp.aliases++;
+          var inlineJob = jobVal && jobVal[0] === '{' ? parseYamlFlowMap(jobVal) : null;
           if (inlineJob) {
+            noteFlowUnexp(inlineJob);
             if (inlineJob.name) {
               var cn2 = unquoteYaml(inlineJob.name);
               if (cn2 && cn2.indexOf('${{') < 0) ensureNode(curJob).label = cn2;
@@ -2278,20 +2332,21 @@
         var jpm = jTxt.match(/^([^:#\-][^:]*?)\s*:\s*(.*)$/);
         if (!jpm) continue;
         var jpKey = unquoteYaml(jpm[1]), jpVal = jpm[2].trim();
+        if (jpKey === '<<') { unexp.merges++; continue; }
         if (jpKey === 'name' && jpVal && !isYamlBlockScalar(jpVal) && !isYamlAnchorOnly(jpVal)) {
           var cleanName = unquoteYaml(jpVal);
           if (cleanName && cleanName.indexOf('${{') < 0) ensureNode(curJob).label = cleanName;
         } else if (jpKey === 'needs') {
           if (jpVal && jpVal[0] === '[') {
             var jfl = readFlowList(j, jpVal); j = jfl.endIdx;
-            jfl.items.forEach(function (dep) { addDep(curJob, dep); });
+            jfl.items.forEach(function (dep) { addJobDep(curJob, dep); });
           } else if (jpVal && !isYamlBlockScalar(jpVal) && !isYamlAnchorOnly(jpVal)) {
-            addDep(curJob, unquoteYaml(jpVal));
+            addJobDep(curJob, jpVal);
           } else {
             while (isSeqOrChild(lines[j + 1], jPropIndent)) {
               j++;
               var jl = lines[j];
-              if (jl.text.indexOf('- ') === 0) addDep(curJob, unquoteYaml(jl.text.slice(2)));
+              if (jl.text.indexOf('- ') === 0) addJobDep(curJob, jl.text.slice(2));
             }
           }
         } else if (jpKey === 'runs-on') {
@@ -2300,6 +2355,7 @@
             var rfl = readFlowList(j, jpVal); j = rfl.endIdx;
             runner = rfl.items.join('/');
           } else if (jpVal && !isYamlBlockScalar(jpVal) && !isYamlAnchorOnly(jpVal)) {
+            if (isYamlAlias(jpVal)) unexp.aliases++;
             runner = unquoteYaml(jpVal);
           } else {
             var rItems = [];
@@ -2318,12 +2374,28 @@
 
     if (!nodes.length) return null;
     var edges = nodes.reduce(function (s, nd) { return s + nd.deps.length; }, 0);
+    var totalUnexp = unexp.merges + unexp.aliases + unexp.extends + unexp.includes;
+    var warnings = [], warningsEn = [];
+    if (totalUnexp > 0) {
+      var partsCn = [], partsEn = [];
+      if (unexp.merges) { partsCn.push('<<: 锚点合并 ' + unexp.merges + ' 处'); partsEn.push(unexp.merges + ' YAML merge key(s) (<<:)'); }
+      if (unexp.aliases) { partsCn.push('*alias 别名引用 ' + unexp.aliases + ' 处'); partsEn.push(unexp.aliases + ' YAML alias(es) (*name)'); }
+      if (unexp.extends) { partsCn.push('extends 继承 ' + unexp.extends + ' 处'); partsEn.push(unexp.extends + ' extends directive(s)'); }
+      if (unexp.includes) { partsCn.push('include 外部引入 ' + unexp.includes + ' 处'); partsEn.push(unexp.includes + ' include directive(s)'); }
+      if (kind === 'docker-compose') {
+        warnings.push('检测到未展开的模板复用（' + partsCn.join('、') + '），部分依赖可能没读到，结果不完整。建议先运行 docker compose config > full.yml，再导入 full.yml。');
+        warningsEn.push('Detected unexpanded YAML reuse (' + partsEn.join(', ') + '); some dependencies may be missing and the result may be incomplete. Run `docker compose config > full.yml` first and import `full.yml`.');
+      } else {
+        warnings.push('检测到未展开的 YAML 锚点复用（' + partsCn.join('、') + '），部分依赖可能没读到，结果不完整；建议先展开模板后再导入。');
+        warningsEn.push('Detected unexpanded YAML reuse (' + partsEn.join(', ') + '); some dependencies may be missing and the result may be incomplete. Expand YAML anchors before importing.');
+      }
+    }
     var baseName = String(filename || '').replace(/\\/g, '/').split('/').pop().replace(/\.ya?ml$/i, '');
     return {
       kind: kind,
       title: title || baseName || (kind === 'docker-compose' ? 'Docker Compose' : 'GitHub Actions'),
       graph: { nodes: nodes, domain: 'workflow' },
-      stats: { kind: kind, nodes: nodes.length, edges: edges }
+      stats: { kind: kind, nodes: nodes.length, edges: edges, unexpanded: unexp, warnings: warnings, warningsEn: warningsEn }
     };
   }
 

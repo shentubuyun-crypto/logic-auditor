@@ -345,13 +345,14 @@
       if (lazy && p.through && p.through.length) steps.push(t('顺带绕开过度集中节点' + names(p.through) + '，直接对接它背后的具体内容。', 'This also bypasses the aggregation hub(s) ' + names(p.through) + '.'));
     } else if (p.kind === 'backup') {
       var made2 = p.created || [], planA = made2[0], planB = made2[1], src = c.g.nodes[c.idx[p.node]];
+      var infra = opts.sourceFormat === 'docker-compose' || opts.sourceFormat === 'github-actions';
       h = hit([p.node]);
-      problem = t(Q(nm(p.node)) + '是一个没有备用方案的单点：它一旦失效' + (wf ? '（请假、离职、设备或工具故障）' : '') + '，将影响 ' + affects(h) + '。',
+      problem = t(Q(nm(p.node)) + '是一个没有备用方案的单点：它一旦失效' + (infra ? '（宕机、磁盘满、网络中断或配置故障）' : wf ? '（请假、离职、设备或工具故障）' : '') + '，将影响 ' + affects(h) + '。',
         Q(nm(p.node)) + ' is a single point of failure with no fallback: if it fails, ' + affects(h) + ' are affected.');
       steps.push(t('把' + Q(nm(p.node)) + '拆分为二选一的两套方案：Plan A（原方案）' + Q(nm(planA)) + '保持现有做法，Plan B（备用方案）' + Q(nm(planB)) + '是新增的。',
         'Turn ' + Q(nm(p.node)) + ' into a choice of two: Plan A (current) ' + Q(nm(planA)) + ' keeps today\'s setup, Plan B (backup) ' + Q(nm(planB)) + ' is new.'));
-      steps.push(t('为 Plan B 准备一个独立来源：' + (wf ? '例如另一位可以接手的人、一份写清步骤的操作手册，或一套自动化流程。' : '例如另一条不依赖 Plan A 上游的路径、另一份独立的依据或实现。'),
-        'Give Plan B an independent source: ' + (wf ? 'a deputy, a written runbook, or automation.' : 'a path that shares no upstream with Plan A.')));
+      steps.push(t('为 Plan B 准备一个独立来源：' + (infra ? '例如冗余实例、故障转移节点、独立 Runner 或降级兜底方案。' : wf ? '例如另一位可以接手的人、一份写清步骤的操作手册，或一套自动化流程。' : '例如另一条不依赖 Plan A 上游的路径、另一份独立的依据或实现。'),
+        'Give Plan B an independent source: ' + (infra ? 'a standby replica, failover instance, independent runner, or graceful fallback.' : wf ? 'a deputy, a written runbook, or automation.' : 'a path that shares no upstream with Plan A.')));
       // 传播保证只到「X」这一层：X 变成「满足其一即可」的汇聚点，任一方案可用即满足对 X 的依赖；
       // 下游目标若还有别的必要依赖（例如「交付 <- X, Y」里的 Y），Y 失效时目标照样失败——不得写成无条件保住下游。
       steps.push(t('Plan A 与 Plan B 任一可用，即可满足对' + Q(nm(p.node)) + '的依赖' + (h.n ? '；下游目标（' + h.text + '）能否保住，还要看它们的其他必要依赖是否正常——备用方案只消除' + Q(nm(p.node)) + '这一个单点，不替代其他依赖' : '') + '。',
@@ -668,7 +669,7 @@
     if (!list) line('- Restructurings are still being computed; copy the report again shortly.');
     else if (!list.length) line('- No worthwhile restructuring was found among the evaluated candidates.');
     else list.forEach(function (p, i) {
-      var ex = explainSurgery(c, ev, p, { domain: dom, lang: 'acad' });
+      var ex = explainSurgery(c, ev, p, { domain: dom, lang: 'acad', sourceFormat: opts.sourceFormat });
       line('Option ' + (i + 1) + ': ' + ex.title + ' [' + ex.verdict + ']');
       line('  Problem: ' + ex.problem);
       line('  Steps:');
@@ -753,7 +754,7 @@
     if (!list) line('· 优化方案尚未计算完成，请稍后重新复制报告。');
     else if (!list.length) line('· 在已评估的候选方案中，没有发现值得做的结构优化。');
     else list.forEach(function (p, i) {
-      var ex = explainSurgery(c, ev, p, { domain: dom });
+      var ex = explainSurgery(c, ev, p, { domain: dom, sourceFormat: opts.sourceFormat });
       line('方案 ' + (i + 1) + '：' + ex.title + '【' + ex.verdict + '】');
       line('  当前问题：' + ex.problem);
       line('  具体改法：');

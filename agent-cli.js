@@ -23,7 +23,7 @@ var SKIP_DIR = {
   '.next': 1, '.venv': 1, venv: 1, __pycache__: 1, vendor: 1, coverage: 1, '.idea': 1, '.vscode': 1
 };
 var MCP_VERSION = '2024-11-05';
-var PKG_VERSION = '1.11.0';
+var PKG_VERSION = '1.11.1';
 
 function posInt(v, fallback) {
   var n = Number(v);
@@ -68,7 +68,7 @@ function collectFiles(rootDir, maxFiles) {
 }
 
 function summarizeSurgery(c, ev, p, opts) {
-  var ex = X.explainSurgery(c, ev, p, { domain: opts.domain, lang: opts.lang });
+  var ex = X.explainSurgery(c, ev, p, { domain: opts.domain, lang: opts.lang, sourceFormat: opts.sourceFormat });
   var item = {
     kind: p.kind,
     title: ex.title,
@@ -140,11 +140,11 @@ function runAudit(graph, opts) {
   var view = (sg.list || []).concat(sg.offList || []).filter(function (p) {
     return !(domain !== 'code' && p.kind === 'cycle' && foldedCyc.indexOf(p) >= 0);
   });
-  var items = view.map(function (p) { return summarizeSurgery(c, ev, p, { domain: domain, lang: lang }); });
+  var items = view.map(function (p) { return summarizeSurgery(c, ev, p, { domain: domain, lang: lang, sourceFormat: opts.sourceFormat }); });
   var lossless = items.filter(function (x) { return x.strictLossless; });
   var weighted = items.filter(function (x) { return !x.strictLossless && x.weightedSplit; });
   var others = items.filter(function (x) { return !x.strictLossless && !x.weightedSplit; });
-  var cycleExtracts = (sg.cycleExtracts || []).map(function (p) { return summarizeSurgery(c, ev, p, { domain: domain, lang: lang }); });
+  var cycleExtracts = (sg.cycleExtracts || []).map(function (p) { return summarizeSurgery(c, ev, p, { domain: domain, lang: lang, sourceFormat: opts.sourceFormat }); });
   var targetIds = c.targets.map(function (i) { return c.g.nodes[i].id; }).sort();
 
   var sv = dg.strictView || dg;
@@ -189,7 +189,7 @@ function runAudit(graph, opts) {
     otherSurgeries: others,
     cycleExtracts: cycleExtracts,
     cycleExtractsCombined: sg.cycleExtractsCombined || null,
-    plainReport: X.buildPlainReport(c, ev, sg, dg, { name: name, domain: domain, mode: mode, scanNote: opts.scanNote || '', lang: lang })
+    plainReport: X.buildPlainReport(c, ev, sg, dg, { name: name, domain: domain, mode: mode, sourceFormat: opts.sourceFormat, scanNote: opts.scanNote || '', lang: lang })
   };
 }
 
@@ -251,9 +251,12 @@ function auditDSL(dslText, opts) {
   var raw = String(dslText || '');
   var yamlParsed = SC.looksLikeConfigYAML && SC.looksLikeConfigYAML(raw, opts.name) ? SC.parseConfigYAML(raw, opts.name) : null;
   if (yamlParsed && yamlParsed.graph.nodes.length) {
-    var yOpts = Object.assign({ domain: 'workflow', name: yamlParsed.title }, opts);
+    var yWarns = opts.lang === 'acad' ? (yamlParsed.stats.warningsEn || []) : (yamlParsed.stats.warnings || []);
+    var yOpts = Object.assign({ domain: 'workflow', name: yamlParsed.title, sourceFormat: yamlParsed.kind }, opts);
+    if (yWarns.length) yOpts.scanNote = (yOpts.scanNote ? yOpts.scanNote + ' ' : '') + yWarns.join(' ');
     var yRes = runAudit(yamlParsed.graph, yOpts);
     yRes.sourceFormat = yamlParsed.kind;
+    if (yWarns.length) yRes.warnings = yWarns.slice();
     yRes.parseErrors = [];
     return yRes;
   }
@@ -326,6 +329,9 @@ function observationReport(r, lang) {
       s.kept + '/' + s.linked + L('，跳过大文件 ', ', large files skipped: ') + s.skippedLarge +
       (s.truncatedFiles ? L('，已达到文件采集上限', ', file collection capped') : ''));
   }
+  if (r.warnings && r.warnings.length) {
+    r.warnings.forEach(function (w) { lines.push('⚠ ' + w); });
+  }
   if (r.status === 'unsupported') {
     lines.push(L('无法给出定位方案。请检查图规模、活动目标及覆盖关系。', 'No plan. Check graph size, active targets and overrides.') + ' (' + r.reason + ')');
     return lines.join('\n');
@@ -370,6 +376,9 @@ function observationReport(r, lang) {
           r.match.prioritized.slice(0, 10).map(function (x) {
             return show(x.id) + (x.total > 1 ? '(' + x.explained + '/' + x.total + ')' : '');
           }).join(', '));
+      } else if (r.match.matches.length) {
+        lines.push(L('提示：当前硬约束下没有单一故障会波及所标疑似节点。若入口/下游只是变慢而非完全正常，请把入口也改用 --suspect（标成 --ok 会直接排除其上游）。',
+          'Note: no single compatible fault impacts the marked suspect node(s) under current hard readings. If an entry/downstream node is merely slow, mark it with --suspect instead of --ok (hard --ok rules out its upstream).'));
       }
     }
     lines.push(r.match.matches.length
@@ -410,7 +419,7 @@ function observeDependencies(args) {
       args.suspect.some(function (id) { return typeof id !== 'string' || !id; }))) {
     throw new Error('suspect / --suspect 应为节点 ID 数组');
   }
-  var dsl = args.dsl, built, sourceFormat = '', sourceTitle = '';
+  var dsl = args.dsl, built, sourceFormat = '', sourceTitle = '', sourceWarnings = [];
   if (fromPath) {
     var stat = fs.statSync(args.path);
     if (stat.isDirectory()) {
@@ -436,6 +445,7 @@ function observeDependencies(args) {
       built = { graph: yp.graph };
       sourceFormat = yp.kind;
       sourceTitle = yp.title;
+      sourceWarnings = args.lang === 'acad' ? (yp.stats.warningsEn || []) : (yp.stats.warnings || []);
     } else {
       built = SC.parseDSL(dsl);
       if (built.errors.length) throw new Error('DSL L' + built.errors[0].line + ': ' + built.errors[0].msg);
@@ -447,6 +457,7 @@ function observeDependencies(args) {
   if (plan.reason === 'pinned') throw new Error('pinned / --pin 请指定图中可观测的非目标节点 ID');
   var out = Object.assign({version: PKG_VERSION, name: sourceTitle || (fromPath ? path.basename(path.resolve(args.path)) : 'DSL')}, plan);
   if (sourceFormat) out.sourceFormat = sourceFormat;
+  if (sourceWarnings.length) out.warnings = sourceWarnings.slice();
   if (built.stats) out.scanStats = built.stats;
   if (plan.status !== 'unsupported' && args.topK !== undefined) {
     out.budgetPlan = O.budgetPlan(c, plan, args.topK);

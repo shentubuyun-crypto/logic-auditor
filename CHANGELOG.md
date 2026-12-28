@@ -1,6 +1,12 @@
-# Logic Auditor 技术说明与更新日志（v1.0–v1.11.0）
+# Logic Auditor 技术说明与更新日志（v1.0–v1.11.1）
 
-本文件归档引擎内部算法细节、v1.2–v1.11.0 迭代变更与兼容性契约。快速上手与 Agent 接入请看 [README.md](./README.md)。
+本文件归档引擎内部算法细节、v1.2–v1.11.1 迭代变更与兼容性契约。快速上手与 Agent 接入请看 [README.md](./README.md)。
+
+## v1.11.1 · YAML 锚点复用告警、疑似入口提示与粘贴自动转换
+
+- **YAML 锚点/继承未展开告警**：`scanner.js` 的 `parseConfigYAML` 扫到 `<<:` 锚点合并、`*alias` 别名引用、`extends` 继承或顶层 `include` 时，主动输出结构化 `stats.unexpanded` / `warnings`（中英文），在网页状态栏与弹窗、CLI 文本/JSON 及 MCP 结果中明确提示“部分依赖可能没读到，结果不完整，建议先运行 `docker compose config > full.yml` 再导入 `full.yml`”，杜绝大型模板化 Compose 配置静默漏边。
+- **「疑似」空线索友好提示与文档修正**：当用户把入口标成硬「可用（`--ok`）」同时把上游标成「疑似（`--suspect`）」导致逻辑上排除该上游时，网页与 CLI（中英文）均主动提示“若入口只是变慢而非完全正常，请把入口也标为疑似”；同步修正 [OBSERVABILITY.md](./OBSERVABILITY.md) 与 [SKILL.md](./SKILL.md) 示例为 `--suspect nginx --suspect api`，并补充 `depends_on` 主要声明启动顺序的适用边界说明。
+- **粘贴 YAML 自动转换与服务文案贴合**：粘贴包含多节点/依赖的 Compose 或 GitHub Actions YAML 到编辑器时直接自动转为依赖图（不再先闪出一堆零散节点）；从 Compose / Actions 导入的图在备用建议中改用“宕机、磁盘满、网络中断或配置故障”等基础设施措辞（普通团队协作流程保留原有人员岗位措辞）。
 
 ## v1.11.0 · Docker Compose / GitHub Actions 自动抽图与「疑似（慢/异常）」排障
 

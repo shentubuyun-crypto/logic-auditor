@@ -57,7 +57,7 @@
 
 ### 边界说明
 
-这里只处理同一时刻、无噪声、未干预或一个直接故障的静态可用性状态。多点并发故障、级联时序、慢超时/性能退化（可用「疑似」软聚焦辅助定位，但不建模延迟分布）、可达但返回错误数据、意外恢复等情况需要运行时链路追踪或额外日志证据。对于 Docker Compose 与 GitHub Actions YAML，仅提取静态声明的 `depends_on` / `links` / `volumes_from` / `network_mode: service:...` 与 `needs` 依赖，无法感知未写入配置的隐式 HTTP/MQ 调用。
+这里只处理同一时刻、无噪声、未干预或一个直接故障的静态可用性状态。多点并发故障、级联时序、慢超时/性能退化（可用「疑似」软聚焦辅助定位，但不建模延迟分布）、可达但返回错误数据、意外恢复等情况需要运行时链路追踪或额外日志证据。对于 Docker Compose 与 GitHub Actions YAML，仅提取静态声明的 `depends_on` / `links` / `volumes_from` / `network_mode: service:...` 与 `needs` 依赖，无法感知未写入配置的隐式 HTTP/MQ 调用；另外 `depends_on` 主要声明启动顺序，不一定代表运行时缺它不可，建议结合实际降级/重试机制复核。若 Compose 文件使用了 `<<:` / `*alias` / `extends` / `include` 模板复用，工具会自动发出不完整警告——请先执行 `docker compose config > full.yml` 展开后再导入 `full.yml`。
 
 ## CLI、MCP 与本地复现
 
@@ -68,8 +68,8 @@
 node agent-cli.js observe docker-compose.yml --top-k 2 --report
 node agent-cli.js observe .github/workflows/ci.yml --report
 
-# 节点变慢/超时时用 --suspect 软聚焦（不误杀其他相容情形）
-node agent-cli.js observe docker-compose.yml --ok nginx --suspect api --report
+# 节点变慢/超时时用 --suspect 软聚焦（入口只是变慢时也要标 --suspect，勿标硬 --ok）
+node agent-cli.js observe docker-compose.yml --suspect nginx --suspect api --report
 
 # 逐步反查 + 查看最少观测点
 printf '发布 <- 主站, 镜像 [or] [target]\n' | node agent-cli.js observe - --pin 主站 --ok 发布 --report
@@ -89,8 +89,7 @@ MCP 只读工具 `observe_dependencies` 接受下列参数（或将 `dsl` 换成
   "path": "docker-compose.yml",
   "pinned": ["auth"],
   "topK": 2,
-  "suspect": ["api"],
-  "readings": [{"id": "nginx", "ok": true}]
+  "suspect": ["nginx", "api"]
 }
 ```
 

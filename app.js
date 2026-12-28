@@ -65,6 +65,7 @@
     var norm = E.normalize(graph);
     // 场景：显式指定 > 图自带 > 沿用当前（DSL 编辑、采纳手术时不变）
     S.domain = o.domain || norm.domain || S.domain || 'logic'; norm.domain = S.domain;
+    S.sourceFormat = o.sourceFormat !== undefined ? o.sourceFormat : (o.syncDsl === false ? S.sourceFormat : null);
     S.graph = norm; S.c = E.compile(norm); S.name = o.name != null ? o.name : S.name;
     S.preview = null; $('previewBanner').hidden = true; S.hot = []; S.sel = null; S.gen++;
     var ids = S.c.idx;
@@ -691,21 +692,34 @@
     if (!parsed || !parsed.graph.nodes.length) return false;
     var kindLabel = parsed.kind === 'docker-compose' ? 'Docker Compose' : 'GitHub Actions';
     var dsl = SC.toDSL(parsed.graph, parsed.title + ' (' + kindLabel + ')');
+    var warn = parsed.stats.warnings && parsed.stats.warnings.length ? parsed.stats.warnings[0] : '';
     clearTimeout(dslT); clearUndo();
     $('dsl').value = dsl;
     updateGutter([]);
     $('dslErrors').innerHTML = '';
-    S.scanNote = '';
-    setGraph(parsed.graph, { name: parsed.title.slice(0, 40), syncDsl: false, domain: 'workflow' });
+    S.scanNote = warn;
+    setGraph(parsed.graph, { name: parsed.title.slice(0, 40), syncDsl: false, domain: 'workflow', sourceFormat: parsed.kind });
     setChannel('dsl');
-    dslStatus([], parsed.graph.nodes.length);
+    if (warn) {
+      $('dslStatus').className = 'dsl-status bad';
+      $('dslStatus').textContent = '⚠ ' + warn;
+    } else {
+      dslStatus([], parsed.graph.nodes.length);
+    }
     fit(true);
-    toast('已从 ' + kindLabel + ' 自动提取 ' + parsed.stats.nodes + ' 个节点、' + parsed.stats.edges + ' 条依赖', 'ok');
+    toast(warn ? ('⚠ ' + warn) : ('已从 ' + kindLabel + ' 自动提取 ' + parsed.stats.nodes + ' 个节点、' + parsed.stats.edges + ' 条依赖'), warn ? 'warn' : 'ok');
     SFX.chime();
     return true;
   }
   function onDslInput(domain) {
     var raw = $('dsl').value;
+    if (!/<-|←|<—|⇐|~>/.test(raw) && SC.looksLikeConfigYAML && SC.looksLikeConfigYAML(raw)) {
+      var yp = SC.parseConfigYAML(raw);
+      if (yp && (yp.stats.edges > 0 || yp.graph.nodes.length >= 2)) {
+        loadConfigYAML(raw);
+        return;
+      }
+    }
     var r = SC.parseDSL(raw);
     updateGutter(r.errors);
     $('dslErrors').innerHTML = r.errors.slice(0, 8).map(function (e) { return '<li><button data-line="' + e.line + '">第 ' + e.line + ' 行</button>' + esc(e.msg) + '</li>'; }).join('') + (r.errors.length > 8 ? '<li>… 另有 ' + (r.errors.length - 8) + ' 处</li>' : '');
@@ -714,11 +728,11 @@
     setGraph(r.graph, { name: title.slice(0, 40), syncDsl: false, keepPulled: true, domain: typeof domain === 'string' ? domain : undefined });
     dslStatus(r.errors, r.graph.nodes.length);
     if (!/<-|←|<—|⇐|~>/.test(raw) && SC.looksLikeConfigYAML && SC.looksLikeConfigYAML(raw)) {
-      var yp = SC.parseConfigYAML(raw);
-      if (yp && yp.graph.nodes.length) {
-        var kl = yp.kind === 'docker-compose' ? 'Docker Compose' : 'GitHub Actions';
+      var yp1 = SC.parseConfigYAML(raw);
+      if (yp1 && yp1.graph.nodes.length) {
+        var kl = yp1.kind === 'docker-compose' ? 'Docker Compose' : 'GitHub Actions';
         $('dslStatus').className = 'dsl-status ok';
-        $('dslStatus').innerHTML = '检测到 <b>' + kl + '</b> 配置（' + yp.stats.nodes + ' 个节点、' + yp.stats.edges + ' 条依赖） <button type="button" class="btn xs primary" id="convertYamlBtn">一键转为依赖图</button>';
+        $('dslStatus').innerHTML = '检测到 <b>' + kl + '</b> 配置（' + yp1.stats.nodes + ' 个节点、' + yp1.stats.edges + ' 条依赖） <button type="button" class="btn xs primary" id="convertYamlBtn">一键转为依赖图</button>';
         $('convertYamlBtn').onclick = function () { loadConfigYAML(raw); };
       }
     }
@@ -736,7 +750,7 @@
   $('dslHelpBtn').onclick = function () { $('dslHelp').hidden = !$('dslHelp').hidden; };
   var DSL_EXAMPLE = ['# 辩题：城市应当全面禁止燃油车进入市中心', '应当禁止燃油车进入市中心 <- 空气质量会改善, 出行不会瘫痪, 政策合法 [target]', '空气质量会改善 <- 尾气是主要污染源', '尾气是主要污染源 <- 环保局监测数据 [risk:high]', '出行不会瘫痪 <- 地铁运力充足, 共享单车覆盖 [or]', '地铁运力充足 <- 财政持续投入', '共享单车覆盖 <- 财政持续投入   # 两条“备用路线”其实同源', '政策合法 <- 地方立法权, 公众支持', '公众支持 <- 空气质量会改善, 媒体正面报道', '媒体正面报道 <- 公众支持   # 循环论证'].join('\n');
   var WF_EXAMPLE = ['# domain: workflow', '# 示例：小团队周更视频的协作流程（改成你自己的：谁 <- 等谁）', '负责人 [group:内容组] [risk:high] [note:选题、审片、对接客户都要他点头]', '策划 [group:内容组]', '运营 [group:内容组]', '摄影师 [group:制作组]', '剪辑师 [group:制作组]', '客户意见 [group:外部]', '平台数据 [group:外部]', '负责人转述 <- 负责人, 客户意见, 平台数据 [note:客户意见和数据都先到负责人，再由他转述给大家]', '脚本 <- 策划, 负责人转述 [via:负责人转述=客户意见]', '拍摄素材 <- 脚本, 摄影师', '粗剪 <- 拍摄素材, 剪辑师, 审片意见   # 返工环：粗剪 → 审片 → 打回 → 再剪', '审片意见 <- 粗剪, 负责人', '封面 <- 设计师, 外包设计 [or]   # 备用冗余：谁有空谁做', '成片发布 <- 粗剪, 审片意见, 封面 [target]', '周复盘 <- 运营, 负责人转述 [target] [via:负责人转述=平台数据]'].join('\n');
-  function fillTemplate(text, domain, msg) { clearTimeout(dslT); clearUndo(); $('dsl').value = text; onDslInput(domain); fit(true); SFX.tick(); toast(msg, 'ok'); }
+  function fillTemplate(text, domain, msg) { clearTimeout(dslT); clearUndo(); S.sourceFormat = null; $('dsl').value = text; onDslInput(domain); fit(true); SFX.tick(); toast(msg, 'ok'); }
   $('dslExample').onclick = function () { fillTemplate(DSL_EXAMPLE, 'logic', '已填入辩论立论示例 · 手术库：证明·法律·设定'); };
   $('tplWorkflow').onclick = function () { fillTemplate(WF_EXAMPLE, 'workflow', '已填入协作流程示例 · 手术库：协作·工作流'); };
   if ($('yamlImport')) $('yamlImport').addEventListener('change', function (e) {
@@ -1063,7 +1077,12 @@
   function surgeryDesc(p) {
     var nCycOpts = p.kind === 'cycle' && p.altCuts && p.altCuts.length ? p.altCuts.length + 1 : 1;
     if (S.domain === 'workflow' && p.kind === 'cycle') return (nCycOpts > 1 ? L('这里存在互相等待的返工循环，共有 ' + nCycOpts + ' 种剪法（不默认推荐某一种，请在下方并列选项中按实际流程选择）。当前查看的是：', 'A mutual-wait rework loop with ' + nCycOpts + ' ways to cut (listed equally below without a default recommendation). Currently viewing: ') : p.cycNodesAfter === 0 ? L('这里存在互相等待：A 等 B、B 又等 A，反复返工。切断 ', 'A mutual-wait rework loop. Cut ') + p.cuts.length + L(' 条「谁等谁」就能彻底解除：', ' wait-for edge(s) to remove every loop: ') : L('这个返工循环比较复杂，切断 ', 'Too entangled: cutting ') + p.cuts.length + L(' 条还不能完全解除，但能把处于循环中的环节从 ', ' edge(s) shrinks the looping steps from ') + p.cycNodesBefore + L(' 个减到 ', ' to ') + p.cycNodesAfter + L(' 个（采纳后可以继续处理）：', ' (adopt and repeat): ')) + p.cuts.map(function (c) { return nm(c.to) + L(' 不再等待 ', ' no longer waits on ') + nm(c.from); }).join('；') + L('。请先确认这条等待依赖能去掉或改写——常见做法：把要对方确认的内容做成前置信息模板 / 检查清单，或交给自动校验。', '. First confirm this wait dependency can be removed or reworked — e.g. front-load via a template/checklist or automate the check.');
-    if (S.domain === 'workflow' && p.kind === 'backup') return nm(p.node) + L(' 一旦不在岗（休息、请假、离职、设备故障）就会影响 ', ' being unavailable alone takes down ') + p.blastBefore + ' / ' + S.c.T + L(' 个目标。为这个关键单点准备 Plan B 备用方案：安排可接手的人、写成操作手册，或交给自动化——Plan A 与 Plan B 任一可用，即可满足对它的依赖（下游目标的其他必要依赖仍需正常）。', ' targets. Add a stand-in channel (a deputy, a runbook, or automation) behind an OR junction.') + '<span class="dim">' + L('（Plan B 要放在不同的时区 / 不同的工具上：与 Plan A 同组的备用方案，在同组一起失效时起不到作用。）', ' (The backup must sit outside the original shock group, otherwise a common-cause failure takes both.)') + '</span>';
+    if (S.domain === 'workflow' && p.kind === 'backup') {
+      var isInfra = S.sourceFormat === 'docker-compose' || S.sourceFormat === 'github-actions';
+      return isInfra
+        ? nm(p.node) + L(' 一旦不可用（宕机、磁盘满、网络中断或配置故障）就会影响 ', ' being unavailable alone takes down ') + p.blastBefore + ' / ' + S.c.T + L(' 个目标。为这个关键单点准备 Plan B 备用方案：增加冗余实例、故障转移节点、独立 Runner 或降级兜底——Plan A 与 Plan B 任一可用，即可满足对它的依赖（下游目标的其他必要依赖仍需正常）。', ' targets. Add a standby replica, failover instance, independent runner, or fallback behind an OR junction.') + '<span class="dim">' + L('（Plan B 要放在不同的主机 / 网段 / 可用区上：与 Plan A 同组的备用方案，在同组一起失效时起不到作用。）', ' (Keep Plan B outside Plan A\'s fault group / network, otherwise a common-cause outage takes both.)') + '</span>'
+        : nm(p.node) + L(' 一旦不在岗（休息、请假、离职、设备故障）就会影响 ', ' being unavailable alone takes down ') + p.blastBefore + ' / ' + S.c.T + L(' 个目标。为这个关键单点准备 Plan B 备用方案：安排可接手的人、写成操作手册，或交给自动化——Plan A 与 Plan B 任一可用，即可满足对它的依赖（下游目标的其他必要依赖仍需正常）。', ' targets. Add a stand-in channel (a deputy, a runbook, or automation) behind an OR junction.') + '<span class="dim">' + L('（Plan B 要放在不同的时区 / 不同的工具上：与 Plan A 同组的备用方案，在同组一起失效时起不到作用。）', ' (The backup must sit outside the original shock group, otherwise a common-cause failure takes both.)') + '</span>';
+    }
     if (p.kind === 'unhub') {
       var ux = p.consumers.filter(function (x) { return x.known; }).slice(0, 3).map(function (x) { return nm(x.id) + L(' 直接拿 ', ' ← ') + x.need.map(function (y) { return esc(labelOf2(y)); }).join('、'); }).join('；');
       return nm(p.node) + L(' 是个中间转发节点：', ' is a relay hub: ') + p.subs.length + L(' 路上游先汇到它手里，再由它转给 ', ' upstream input(s) are funnelled through it to ') + (p.consumers.length + p.kept.length) + L(' 个下游——', ' consumers. ') +
@@ -1266,7 +1285,7 @@
         (p.strictLossless ? '<span class="badge green">' + (p.kind === 'cycle' && S.domain !== 'code' ? L('结构上无损，请先确认这条依赖能去掉', 'Structurally Lossless — Confirm Dependency Can Be Removed') : L('无损优化', 'Strictly Dominated (Lossless Improvement)')) + '</span>' : weightedBadge(p) ? weightedBadge(p) : p.kind === 'extract' ? '<span class="badge amber">' + L('权衡方案（需新增文件）', 'Trade-off (adds 1 file)') + '</span>' : (p.eyExact && p.eyExact.cmp < 0) ? '<span class="badge amber">' + L('权衡方案', 'Trade-off (Non-Dominated)') + '</span>' : (p.contract === 'strict' && p.certStatus === 'open') ? '<span class="badge soft" title="' + L('既没有证明它无损，也没有证实它会让指标变差', 'Neither proven lossless nor refuted') + '">' + L('尚未获证（待核验）', 'Unresolved (Not Yet Proven)') + '</span>' : p.lossless ? '<span class="badge soft" title="' + L('仅按 v1.3 兼容规则命中，未获得 v1.4 严格数学证明', 'Matched legacy v1.3 rule only; not strictly proven under v1.4') + '">' + L('旧口径命中（未获严格证明）', 'Legacy v1.3 Hit (Unproven)') + '</span>' : p.reliabilityLossless ? '<span class="badge amber" title="' + L('最坏情况保留曲线、平均保住比例都有证明不变差，但要新增节点 / 依赖——是以成本换取稳定，不是严格支配', 'W(k) and E[Y] are certified non-decreasing, but the surgery adds nodes / edges: not a strict dominance') + '">' + L('可靠性不退步 · 需新增 ' + Math.max(0, p.dNodes) + ' 个节点 / ' + Math.max(0, p.dEdges) + ' 条依赖', 'Reliability-lossless · cost +' + Math.max(0, p.dNodes) + ' nodes / +' + Math.max(0, p.dEdges) + ' edges') + '</span>' : (p.cmp.worse || (p.kind === 'cycle' && p.dExpected < -1e-9)) ? '<span class="badge amber">' + L('权衡方案', 'Trade-off (Non-Dominated)') + '</span>' : p.dNodes > 0 ? '<span class="badge amber">' + L('需新增 ' + p.dNodes + ' 个节点', 'Cost +' + p.dNodes + ' nodes') + '</span>' : '') +
         '</div></header><p class="desc">' + surgeryDesc(p) + '</p>' +
         cycleAltsHtml(p, i) +
-        explainHtml(X.explainSurgery(c, base, p, { domain: S.domain, lang: S.lang }), i < nTop) +
+        explainHtml(X.explainSurgery(c, base, p, { domain: S.domain, lang: S.lang, sourceFormat: S.sourceFormat }), i < nTop) +
         proofHint(p) +
         familyHtml(p, i) +
         '<table class="cmp">' +
@@ -1598,13 +1617,13 @@
     if (surgBusy()) return;
     var p = surgAt(i); if (!p) return;
     // 采纳前保存快照：图、编辑器 DSL、场景、标题，以及这次改动的说明（说明必须在换图之前生成，之后术前图就不在了）
-    var summary = { plain: X.explainSurgery(S.c, S.ev, p, { domain: S.domain, lang: 'plain' }), acad: X.explainSurgery(S.c, S.ev, p, { domain: S.domain, lang: 'acad' }) };
-    S.undoStack.push({ graph: E.cloneGraph(S.graph), dsl: $('dsl').value, domain: S.domain, title: S.name, summary: summary, scanNote: S.scanNote });
+    var summary = { plain: X.explainSurgery(S.c, S.ev, p, { domain: S.domain, lang: 'plain', sourceFormat: S.sourceFormat }), acad: X.explainSurgery(S.c, S.ev, p, { domain: S.domain, lang: 'acad', sourceFormat: S.sourceFormat }) };
+    S.undoStack.push({ graph: E.cloneGraph(S.graph), dsl: $('dsl').value, domain: S.domain, title: S.name, summary: summary, scanNote: S.scanNote, sourceFormat: S.sourceFormat });
     if (S.undoStack.length > UNDO_MAX) S.undoStack.shift();
     var g = E.cloneGraph(p.graph); g.nodes.forEach(function (n) { n.tag = ''; });
     $('previewBanner').hidden = true;
     S.scanNote = '';
-    setGraph(g, { name: (S.name || '图谱').replace(/ · 术后.*$/, '') + ' · 术后', keepPulled: true });
+    setGraph(g, { name: (S.name || '图谱').replace(/ · 术后.*$/, '') + ' · 术后', keepPulled: true, sourceFormat: S.sourceFormat });
     S.change = { summary: summary, lossless: !!p.strictLossless, open: !p.strictLossless && p.certStatus === 'open' };
     renderChange(); syncUndo();
     toast(L('已采纳：当前图换成术后结构，DSL 已同步到编辑器；画布下方有「本次改动说明」，可随时撤销', 'Adopted: the graph and DSL now reflect the surgery. See “What Just Changed” below the canvas; undo any time.'), 'ok'); SFX.chime();
@@ -1615,7 +1634,7 @@
     invalidateSurgery(); // 旧手术单 / 旧诊断立即作废，再还原图谱与编辑器 DSL
     $('previewBanner').hidden = true;
     S.scanNote = snap.scanNote || '';
-    setGraph(snap.graph, { name: snap.title, dsl: snap.dsl, domain: snap.domain, keepPulled: true });
+    setGraph(snap.graph, { name: snap.title, dsl: snap.dsl, domain: snap.domain, keepPulled: true, sourceFormat: snap.sourceFormat || null });
     S.change = null; renderChange(); syncUndo();
     var left = S.undoStack.length;
     toast(L('已撤销「' + snap.summary.plain.title + '」：图谱与编辑器已还原' + (left ? '（还可再撤销 ' + left + ' 步）' : ''), 'Undone: graph and DSL restored' + (left ? ' (' + left + ' more step(s) available)' : '')), 'ok'); SFX.restore();
@@ -1681,7 +1700,7 @@
         truncNote = S.scanNote;
       }
     }
-    var text = X.buildPlainReport(S.c, S.ev, S.surg, S.diag, { name: S.name, domain: S.domain, mode: S.mode, scanNote: truncNote, lang: S.lang });
+    var text = X.buildPlainReport(S.c, S.ev, S.surg, S.diag, { name: S.name, domain: S.domain, mode: S.mode, sourceFormat: S.sourceFormat, scanNote: truncNote, lang: S.lang });
     var okMsg = '分析报告已复制，可以直接粘贴发送';
     // 两种自动复制都被浏览器拒绝时：把报告显示出来并全选，由用户手动复制
     function manual() {
@@ -1764,7 +1783,7 @@
       } else {
         var r = SC.parseDSL(SC.cleanAIOutput(text));
         if (!r.graph.nodes.length) { toast('导入失败：文件里没有可解析的 DSL 或 Compose / Actions 配置', 'bad'); }
-        else { clearUndo(); $('dsl').value = SC.cleanAIOutput(text); setChannel('dsl'); onDslInput(); fit(true); toast('已导入 DSL：' + r.graph.nodes.length + ' 个节点' + (r.errors.length ? '，' + r.errors.length + ' 行有问题' : ''), r.errors.length ? 'warn' : 'ok'); SFX.chime(); }
+        else { clearUndo(); S.sourceFormat = null; $('dsl').value = SC.cleanAIOutput(text); setChannel('dsl'); onDslInput(); fit(true); toast('已导入 DSL：' + r.graph.nodes.length + ' 个节点' + (r.errors.length ? '，' + r.errors.length + ' 行有问题' : ''), r.errors.length ? 'warn' : 'ok'); SFX.chime(); }
       }
     };
     rd.readAsText(f); e.target.value = '';

@@ -226,7 +226,7 @@
             pr.slice(0, 6).map(fmt).join(L('、', ', ')) + (pr.length > 6 ? ' … (+' + (pr.length - 6) + ')' : '') + '</p>' +
             (pr.length > 6 ? details('tr-prio-all', L('查看全部优先嫌疑', 'All priority suspects'), '<div class="tr-scroll">' + pr.map(fmt).join(L('、', ', ')) + '</div>') : '');
         } else {
-          html += note(L('当前硬约束下，没有单一故障会波及所标疑似节点；已保留全部相容情形供核对。', 'No single compatible fault impacts the marked suspect node(s); all compatible scenarios are kept below.'), true);
+          html += note(L('当前硬约束下，没有单一故障会波及所标疑似节点；已保留全部相容情形供核对。若入口/下游只是变慢而非完全正常，请把入口也从「可用」改标为「疑似」。', 'No single compatible fault impacts the marked suspect node(s); all compatible scenarios are kept below. If an entry/downstream node is merely slow, mark it as Suspect instead of Up.'), true);
         }
         html += note(L('「疑似」不做硬排除，避免因半死不活/超时误杀真凶。', 'Suspect nodes never hard-eliminate candidates, avoiding false negatives on slow/degraded states.'));
         if (ot.length) {

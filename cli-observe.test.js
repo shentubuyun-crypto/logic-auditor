@@ -216,11 +216,47 @@ const tabFlowAudit = JSON.parse(cli(['dsl','-'], tabAndFlowCompose));
 assert.equal(tabFlowAudit.sourceFormat, 'docker-compose');
 assert.equal(tabFlowAudit.metrics.nodes, 5);
 assert.equal(tabFlowAudit.metrics.edges, 3);
+assert(Array.isArray(tabFlowAudit.warnings) && tabFlowAudit.warnings.length === 1, 'alias *base_deps must emit YAML reuse warning');
+assert.match(tabFlowAudit.warnings[0], /docker compose config > full\.yml/);
+assert.match(tabFlowAudit.plainReport, /docker compose config > full\.yml/);
 
-// Verify Web UI YAML paste banner does not require DSL parse errors (valid YAML parses as standalone nodes with 0 errors)
+// Regression: Sentry-style <<: *defaults merge warning + CLI/MCP propagation
+const sentryStyle = [
+  'x-sentry-defaults: &sentry_defaults',
+  '  depends_on:',
+  '    - kafka',
+  'services:',
+  '  kafka:',
+  '    image: kafka',
+  '  web:',
+  '    <<: *sentry_defaults',
+  '  worker:',
+  '    extends: web'
+].join('\n');
+const sentryObs = JSON.parse(cli(['observe','-'], sentryStyle));
+assert.equal(sentryObs.sourceFormat, 'docker-compose');
+assert(Array.isArray(sentryObs.warnings) && sentryObs.warnings.length === 1);
+assert.match(sentryObs.plainReport, /docker compose config > full\.yml/);
+const sentryObsEn = JSON.parse(cli(['observe','-','--lang','acad'], sentryStyle));
+assert.match(sentryObsEn.plainReport, /docker compose config > full\.yml/);
+
+// Regression: --ok entry --suspect upstream yields empty prioritized + actionable hint, while --suspect entry --suspect upstream ranks upstream first
+const okEntrySuspect = JSON.parse(cli(['observe','-','--ok','gateway','--suspect','api'], composeYaml));
+assert.deepEqual(okEntrySuspect.match.matches, [null]);
+assert.equal(okEntrySuspect.match.prioritized.length, 0);
+assert.match(okEntrySuspect.plainReport, /改用 --suspect/);
+const okEntrySuspectEn = JSON.parse(cli(['observe','-','--ok','gateway','--suspect','api','--lang','acad'], composeYaml));
+assert.match(okEntrySuspectEn.plainReport, /--suspect instead of --ok/);
+const bothSuspect = JSON.parse(cli(['observe','-','--suspect','gateway','--suspect','api'], composeYaml));
+assert(bothSuspect.match.prioritized.length >= 3);
+assert.equal(bothSuspect.match.prioritized[0].explained, 2);
+
+// Verify Web UI YAML paste detection & auto-convert
 const appJs = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
-assert(/!\s*\/<-|←|<—|⇐|~>\/\.test\(raw\)\s*&&\s*SC\.looksLikeConfigYAML\(raw\)/.test(appJs),
-  'app.js onDslInput must offer YAML convert banner even when parseDSL emits 0 errors');
+assert(/!\s*\/<-|←|<—|⇐|~>\/\.test\(raw\)\s*&&\s*SC\.looksLikeConfigYAML/.test(appJs),
+  'app.js onDslInput must detect pasted YAML without requiring DSL parse errors');
+assert(/yp\.stats\.edges\s*>\s*0\s*\|\|\s*yp\.graph\.nodes\.length\s*>=\s*2/.test(appJs),
+  'app.js onDslInput must auto-convert pasted multi-node/edge YAML immediately');
 
 for (const args of [{},{dsl,path:'.'},{dsl,budget:-1},{dsl,budget:5000001},{dsl,topK:-1},{dsl,topK:251},{dsl,pinned:['x']},
     {dsl,pinned:'主站'},{dsl,suspect:['x']},{dsl,readings:[{id:'主站',ok:true}],suspect:['主站']},

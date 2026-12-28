@@ -1171,7 +1171,7 @@ console.log('v1.5 · 自解释行动清单 / 一句话总览 / 白话报告 / �
   var crSrc = app5.slice(app5.indexOf('function copyReport()'), app5.indexOf("$('copyReport').onclick"));
   ok(/X\.buildPlainReport\(S\.c, S\.ev, S\.surg, S\.diag/.test(crSrc) && /navigator\.clipboard\.writeText\(text\)/.test(crSrc) && /document\.execCommand\('copy'\)/.test(crSrc) && /document\.createElement\('textarea'\)/.test(crSrc) && crSrc.indexOf('navigator.clipboard.writeText') > crSrc.indexOf('function fallback()') && /toast\(/.test(crSrc) && /id="copyReport"[^>]*>📋 复制分析报告</.test(html5), '界面：底部「📋 复制分析报告」优先 navigator.clipboard.writeText，失败时降级为隐藏 textarea + document.execCommand(\'copy\')，每条路径都有明确提示');
   ok(/🧭 ' \+ L\('帮我选偏好（3–5 题）'/.test(app5) && /id="quizBtn"/.test(app5) && /X\.preferenceQuiz\(\)/.test(app5) && /应用该偏好并重排方案/.test(app5) && /function applyQuiz\(mode\) \{[\s\S]{0,160}setMode\(mode\);/.test(app5) && /id="quizModal"/.test(html5), '界面：「偏好分析」顶部有「🧭 帮我选偏好（3–5 题）」入口，答完可「应用该偏好并重排方案」（同步调用 setMode(mode)）');
-  ok(/X\.summarizeGraph\(c, shownEv\(\), S\.diag, \{ pulled: S\.pulled/.test(app5) && /explainHtml\(X\.explainSurgery\(c, base, p, \{ domain: S\.domain, lang: S\.lang \}\)/.test(app5), '界面：画布顶部状态栏输出一句话总览；每张手术单内置三步行动清单');
+  ok(/X\.summarizeGraph\(c, shownEv\(\), S\.diag, \{ pulled: S\.pulled/.test(app5) && /explainHtml\(X\.explainSurgery\(c, base, p, \{ domain: S\.domain, lang: S\.lang\b/.test(app5), '界面：画布顶部状态栏输出一句话总览；每张手术单内置三步行动清单');
   ok(html5.indexOf('<script src="explainer.js"></script>') > html5.indexOf('<script src="scanner.js"></script>') && html5.indexOf('<script src="explainer.js"></script>') < html5.indexOf('<script src="app.js"></script>') && !/<script[^>]+src="https?:/.test(html5) && !/<link[^>]+href="https?:/.test(html5) && /window\.LAExplainer|root\.LAExplainer = API/.test(exp5) && /module\.exports = API/.test(exp5) && !/document\.|window\.document/.test(exp5), 'index.html 在 app.js 之前引入 explainer.js，仍然零外部脚本 / 样式；explainer.js 不碰 DOM，浏览器与 Node 共用');
 
   // ⑥ 平实词表：通俗模式不再出现旧说法，新说法就位
@@ -2211,12 +2211,12 @@ console.log('v1.9 · Python AST 对齐扫描与流程/论证剪循环收口');
     && rmNodeMap['结论2'] && rmNodeMap['结论2'].gate === 'or'
     && trCn.scanStats.truncated === true && /扫描范围说明：.*6 个有内部依赖的文件.*3 个.*--max-nodes 1000/.test(trCn.plainReport)
     && trEn.scanStats.truncated === true && /Scope \/ truncation note:.*6 linked files.*3 core files.*--max-nodes 1000/.test(trEn.plainReport)
-    && CLI10.PKG_VERSION === '1.11.0' && trCn.version === CLI10.PKG_VERSION && /v1\.11\.0/.test(mcpDescs) && !/v1\.6/.test(mcpDescs)
+    && CLI10.PKG_VERSION === '1.11.1' && trCn.version === CLI10.PKG_VERSION && /v1\.11\.1/.test(mcpDescs) && !/v1\.6/.test(mcpDescs)
     && /scanNote: truncNote, lang: S\.lang \}\);/.test(app10),
-    'v1.9.1 公开前收口：README DSL 示例照抄可准确解析为 workflow（AND/OR 节点不撞名），CLI 中英文报告与网页复制报告均在截断时写明只分析了核心子图及 --max-nodes 用法，agent-cli 版本与 MCP 描述同步升级至 1.11.0');
+    'v1.9.1 公开前收口：README DSL 示例照抄可准确解析为 workflow（AND/OR 节点不撞名），CLI 中英文报告与网页复制报告均在截断时写明只分析了核心子图及 --max-nodes 用法，agent-cli 版本与 MCP 描述同步升级至 1.11.1');
 })();
 
-// v1.10.1–v1.11.0 — single-fault localization, suspect soft-focus, and Compose/Actions YAML auto-extraction
+// v1.10.1–v1.11.1 — single-fault localization, suspect soft-focus, and Compose/Actions YAML auto-extraction
 (function () {
   var O = require('./observe.js');
   var graph = load('结果 <- 主, 备 [or] [target]'), result = O.analyze(graph);
@@ -2230,10 +2230,17 @@ console.log('v1.9 · Python AST 对齐扫描与流程/论证剪循环收口');
   var comp = S.parseConfigYAML('services:\n  db:\n    image: pg\n  api:\n    depends_on:\n      - db\n  web:\n    depends_on: [api]\n', 'docker-compose.yml');
   var gha = S.parseConfigYAML('name: Build\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          needs: bogus\n  ship:\n    needs: test\n', '.github/workflows/ci.yml');
   var compC = E.compile(comp.graph), compRes = O.analyze(compC), susp = O.match(compC, compRes, [], { suspect: ['api'] });
-  ok(comp && comp.kind === 'docker-compose' && comp.stats.nodes === 3 && comp.stats.edges === 2
-    && gha && gha.kind === 'github-actions' && gha.stats.nodes === 2 && gha.stats.edges === 1
+  ok(comp && comp.kind === 'docker-compose' && comp.stats.nodes === 3 && comp.stats.edges === 2 && comp.stats.warnings.length === 0
+    && gha && gha.kind === 'github-actions' && gha.stats.nodes === 2 && gha.stats.edges === 1 && gha.stats.warnings.length === 0
     && susp.status === 'exact' && susp.matches.length === 4 && susp.prioritized.length === 2 && susp.next && susp.next.focus === true,
     'v1.11.0 部署/CI 配置自动抽图与疑似软聚焦：Docker Compose / GitHub Actions YAML 准确提取且跳过块标量，suspect 不做硬排除并优先二分高嫌疑分支');
+  var anchored = S.parseConfigYAML('x-base: &base\n  depends_on:\n    - kafka\nservices:\n  kafka:\n    image: kafka\n  web:\n    <<: *base\n', 'docker-compose.yml');
+  var CLI11 = require('./agent-cli.js');
+  var compAud = CLI11.auditDSL('services:\n  db:\n    image: pg\n  api:\n    depends_on: [db]\n  web:\n    depends_on: [api]\n', { name: 'docker-compose.yml' });
+  ok(anchored && anchored.stats.unexpanded.merges === 1 && anchored.stats.warnings.length === 1
+    && /docker compose config > full\.yml/.test(anchored.stats.warnings[0])
+    && /宕机、磁盘满、网络中断/.test(compAud.plainReport) && !/请假、离职/.test(compAud.plainReport),
+    'v1.11.1 锚点复用告警与基础设施文案：<<: *anchor 明确提示 docker compose config > full.yml，Compose 备份建议改用宕机/磁盘满/网络中断措辞');
 })();
 
 console.log(fails ? '\n有 ' + fails + ' 项未通过' : '\n全部通过');
