@@ -1619,7 +1619,7 @@ console.log('Agent 插件 · agent-cli.js（CLI + MCP Server）、SKILL.md 与 v
   var rNotif = CLI.handleRpc({ jsonrpc: '2.0', method: 'notifications/initialized' });
   var rNotif2 = CLI.handleRpc({ jsonrpc: '2.0', method: 'notifications/roots/list_changed' });
   var callPayload = rCall && rCall.result && rCall.result.content && JSON.parse(rCall.result.content[0].text);
-  ok(rInit.result.serverInfo.name === 'logic-auditor' && rList.result.tools.length === 3 && callPayload && callPayload.losslessSurgeries.length >= 1 && rBad.result.isError === true && rBadReq.error.code === -32600 && rNotif === null && rNotif2 === null, 'agent-cli.js MCP handleRpc：initialize / tools/list(3) / tools/call / 未知工具 isError / 任意无 id 通知不响应 / 非法请求 -32600 全协议链路通过');
+  ok(rInit.result.serverInfo.name === 'logic-auditor' && rList.result.tools.length === 4 && rList.result.tools.some(function (t) { return t.name === 'observe_dependencies'; }) && callPayload && callPayload.losslessSurgeries.length >= 1 && rBad.result.isError === true && rBadReq.error.code === -32600 && rNotif === null && rNotif2 === null, 'agent-cli.js MCP handleRpc：initialize / tools/list(4) / tools/call / 未知工具 isError / 任意无 id 通知不响应 / 非法请求 -32600 全协议链路通过');
   var skillTxt = fsA.readFileSync(pathA.join(__dirname, 'SKILL.md'), 'utf8');
   var readmeTxt = fsA.readFileSync(pathA.join(__dirname, 'README.md'), 'utf8');
   var changelogTxt = fsA.readFileSync(pathA.join(__dirname, 'CHANGELOG.md'), 'utf8');
@@ -2211,9 +2211,19 @@ console.log('v1.9 · Python AST 对齐扫描与流程/论证剪循环收口');
     && rmNodeMap['结论2'] && rmNodeMap['结论2'].gate === 'or'
     && trCn.scanStats.truncated === true && /扫描范围说明：.*6 个有内部依赖的文件.*3 个.*--max-nodes 1000/.test(trCn.plainReport)
     && trEn.scanStats.truncated === true && /Scope \/ truncation note:.*6 linked files.*3 core files.*--max-nodes 1000/.test(trEn.plainReport)
-    && CLI10.PKG_VERSION === '1.9.1' && trCn.version === '1.9.1' && /v1\.9\.1/.test(mcpDescs) && !/v1\.6/.test(mcpDescs)
+    && CLI10.PKG_VERSION === '1.10.0' && trCn.version === CLI10.PKG_VERSION && /v1\.10\.0/.test(mcpDescs) && !/v1\.6/.test(mcpDescs)
     && /scanNote: truncNote, lang: S\.lang \}\);/.test(app10),
-    'v1.9.1 公开前收口：README DSL 示例照抄可准确解析为 workflow（AND/OR 节点不撞名），CLI 中英文报告与网页复制报告均在截断时写明只分析了核心子图及 --max-nodes 用法，agent-cli 版本与 MCP 描述同步升级至 1.9.1');
+    'v1.9.1 公开前收口：README DSL 示例照抄可准确解析为 workflow（AND/OR 节点不撞名），CLI 中英文报告与网页复制报告均在截断时写明只分析了核心子图及 --max-nodes 用法，agent-cli 版本与 MCP 描述同步升级至 1.10.0');
+})();
+
+// v1.10.0 — single-fault localization smoke test (full suite in observe.test.js / cli-observe.test.js)
+(function () {
+  var O = require('./observe.js');
+  var graph = load('结果 <- 主, 备 [or] [target]'), result = O.analyze(graph);
+  var matches = O.match(graph, result, [{ id: '结果', ok: true }]);
+  ok(result.status === 'exact' && result.upper === 2 && result.after.unique === 3
+    && matches.matches.length === 3 && matches.matches.includes(null) && matches.next,
+    'v1.10.0 单点定位：备用可用时两条分支都可能已失效，补两点后可区分全部单点故障');
 })();
 
 console.log(fails ? '\n有 ' + fails + ' 项未通过' : '\n全部通过');

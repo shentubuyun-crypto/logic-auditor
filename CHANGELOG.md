@@ -1,6 +1,12 @@
-# Logic Auditor 技术说明与更新日志（v1.0–v1.9.1）
+# Logic Auditor 技术说明与更新日志（v1.0–v1.10.0）
 
-本文件归档引擎内部算法细节、v1.2–v1.9.1 迭代变更与兼容性契约。快速上手与 Agent 接入请看 [README.md](./README.md)。
+本文件归档引擎内部算法细节、v1.2–v1.10.0 迭代变更与兼容性契约。快速上手与 Agent 接入请看 [README.md](./README.md)。
+
+## v1.10.0 · 单点故障溯源与最少观测点
+
+- 新增独立模块 `observe.js` 与网页「溯源（Trace）」面板（`trace-pane.js`）：找出只看目标时被备用路遮蔽或互相混淆的单点故障，基于最小命中集分支定界规划最少增设的观测/健康检查点（`exact` 标「已证最少」，超预算诚实标 `bounded` 上下界），支持填入已知可用/不可用读数做单步 minimax 排障，以及在手术预览中并排对比最低保留率 `W(1)` 与单点定位能力。
+- 新增 `agent-cli.js observe` 命令与只读 MCP 工具 `observe_dependencies`（零新增依赖），完整说明见 [OBSERVABILITY.md](./OBSERVABILITY.md)。
+- 严格隔离：零改动 `engine.js`、`scanner.js`、`explainer.js` 与 `presets.js`，原有 `W(k)`、手术排序与无损认证契约保持不变。
 
 ## 引擎在算什么
 

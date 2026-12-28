@@ -178,15 +178,17 @@
 
   <div id="cardDockM"></div>
 
-  <!-- 右：三标签面板 -->
+  <!-- 右：四标签面板 -->
   <aside class="pane right" id="rightPane">
     <div class="tabs" id="panelTabs" role="tablist">
       <button data-tab="dash" class="on" data-plain="体检" data-acad="Diagnostics"></button>
       <button data-tab="surgery" data-plain="手术单" data-acad="Surgery"></button>
-      <button data-tab="pref" data-plain="偏好分析" data-acad="Inverse Pref. P(G)" title="偏好分析 · Inverse Preference Inference P(G)"></button>
+      <button data-tab="trace" data-plain="溯源" data-acad="Trace" title="故障定位与最少监控探针 · Single-Fault Observability"></button>
+      <button data-tab="pref" data-plain="偏好分析" data-acad="Prefs" title="偏好分析 · Inverse Preference Inference P(G)"></button>
     </div>
     <section class="tab" id="tab-dash"></section>
     <section class="tab" id="tab-surgery" hidden></section>
+    <section class="tab" id="tab-trace" hidden></section>
     <section class="tab" id="tab-pref" hidden></section>
   </aside>
 </main>
@@ -227,6 +229,7 @@
         <li>① <b>最坏情况保留曲线</b>：至多 k 个节点失效时（k 是上限，不是“恰好 k 个”，取其中最坏的组合），最少还能保住多少目标。</li>
         <li>② 区分<b>「无损优化」</b>（无副作用、各项核心指标均不退步）与<b>「权衡方案」</b>（有得也有失，取决于你的偏好），并从结构反推设计者的偏好。</li>
         <li>③ 每个优化方案都<b>在图的副本上实际执行一遍再重算</b>，多数方案改动前后保护的是同一批目标；拆分类方案会把一个目标拆成几个子目标，目标总数随之变化，界面会写出前后两个分数。数字口径：最坏情况保留曲线在规模允许时逐一枚举（精确值），图较大时部分档位是近似值并有标注；平均保留率默认是 1500 轮固定种子抽样的估算值，只有做无损认证时才按分数精确计算。</li>
+        <li>④ 打开「溯源」，查看哪些单点故障表现相同或被备用路遮蔽；可勾选现有监控点、算出最少需要增设的观测点，并在出故障时填入已知状态逐步反查。</li>
       </ul>
     </section>
     <section>
@@ -277,6 +280,8 @@
 <script src="presets.js"></script>
 <script src="scanner.js"></script>
 <script src="explainer.js"></script>
+<script src="observe.js"></script>
+<script src="trace-pane.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

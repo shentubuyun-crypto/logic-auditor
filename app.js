@@ -275,6 +275,7 @@
       var xm = el('text', { 'class': 'xmark', x: p2.w / 2 - 9, y: 5, 'text-anchor': 'middle' }, g); xm.textContent = '✕';
       nodeEl[nd.id] = g;
     }
+    if (S.tab === 'trace' && tracePane) tracePane.paint();
     drawPreviewOverlay(c);
     if (viewMode !== 'keep') fit(false); else placeBadges();
   }
@@ -381,6 +382,7 @@
       e.el.style.setProperty('--d', (animate && dead && sim.wave[e.from] != null ? Math.min(sim.wave[e.from], 16) * 85 : 0) + 'ms');
     });
     renderStatus();
+    if (S.tab === 'trace' && tracePane) tracePane.live(S.pulled);
     $('resetBtn').disabled = !S.pulled.length;
     if (playSound && animate) {
       if (prev && sim.deadNodes < prev.deadNodes) SFX.restore();
@@ -874,17 +876,45 @@
   function ser(name, curve, cls) { return { name: name, pts: curve.points, T: curve.T, cls: cls }; }
 
   /* ================= 右侧面板 ================= */
+  // Trace is lazy. Measurements belong to the displayed compiled graph, never to its title.
+  var tracePane = null;
+  function traceMarks(pinned, extra) {
+    [].forEach.call(gNodes.querySelectorAll('.tr-marker'), function (e) { e.remove(); });
+    function mark(id, cls) {
+      var pos = S.pos[id], group = nodeEl[id];
+      if (group && pos) el('circle', { 'class': 'tr-marker ' + cls, r: 5, cx: -pos.w / 2 + 5, cy: -pos.h / 2 + 2 }, group);
+    }
+    pinned.forEach(function (id) { mark(id, 'pin'); });
+    extra.forEach(function (id) { mark(id, 'extra'); });
+  }
+  function renderTrace() {
+    if (!window.createTracePane) {
+      $('tab-trace').textContent = L('请检查 trace-pane.js 是否已加载。', 'Check trace-pane.js.'); return;
+    }
+    if (!tracePane) tracePane = window.createTracePane($('tab-trace'), {
+      esc: esc, L: L, mark: traceMarks, pulled: function () { return S.pulled; },
+      simulate: function (ids) { hideInspector(); pull(ids, true); if (ids.length) flash(ids); scrollToStage(); },
+      save: function (kind, report) {
+        download(fileBase() + '.' + kind + '.json', JSON.stringify(report, null, 2) + '\n', 'application/json');
+      }
+    });
+    function one(ev) { var p = ev.curve.points[1]; return p ? (p.exact ? '' : '≤') + pct(p.w) : '—'; }
+    tracePane.render(shown(), { lang: S.lang, name: S.name, base: S.c, preview: !!S.preview,
+      partial: !!(S.scanNote && S.code && S.code.truncated), wBefore: one(S.ev), wNow: one(shownEv()) });
+  }
   function setTab(t) {
+    if (S.tab === 'trace' && t !== S.tab) traceMarks([], []);
+    if (S.tab !== t && (t === 'trace' || S.tab === 'trace')) $('rightPane').scrollTop = 0;
     S.tab = t;
     [].forEach.call($('panelTabs').children, function (b) { b.classList.toggle('on', b.getAttribute('data-tab') === t); });
-    ['dash', 'surgery', 'pref'].forEach(function (k) { $('tab-' + k).hidden = k !== t; });
+    ['dash', 'surgery', 'trace', 'pref'].forEach(function (k) { $('tab-' + k).hidden = k !== t; });
     renderPanels();
   }
   $('panelTabs').addEventListener('click', function (e) { var b = e.target.closest('[data-tab]'); if (b) { setTab(b.getAttribute('data-tab')); SFX.tick(); } });
   function renderPanels() {
     if (!S.ev) return;
     var keepFocus = document.activeElement && document.activeElement.id === 'corrToggle'; // 面板整体重绘后把键盘焦点还给相关冲击开关
-    if (S.tab === 'dash') renderDash(); else if (S.tab === 'surgery') renderSurgery(); else renderPref();
+    if (S.tab === 'dash') renderDash(); else if (S.tab === 'surgery') renderSurgery(); else if (S.tab === 'trace') renderTrace(); else renderPref();
     if (keepFocus && $('corrToggle')) $('corrToggle').focus();
   }
   function tile(v, plain, acad, tipP, tone) {
@@ -904,6 +934,8 @@
       tile(cv.points[1] ? pct(cv.points[1].w) : '—', '单点失效后最低保留率', 'W(1) Worst-Case Survival', L('至多 1 个节点失效时（取最坏的那一个），最少还能保住多少目标。', 'W(1) = min over single attackable faults of the surviving target fraction.'), cv.points[1] && cv.points[1].w < 0.34 ? 'bad' : cv.points[1] && cv.points[1].w >= 0.75 ? 'good' : '') +
       tile(pct(S.ev.maxBlast), '最大单点影响范围', 'Max 1-Fault Blast Radius', L('单个节点失效时，最多影响多大比例的目标。', 'max over attackable v of |T ∩ fail({v})| / |T|.')) +
       '</div>';
+    h += '<button class="tr-entry" type="button" data-goto="trace"><span>' + L('故障表现一样，怎么区分？', 'Which failures look identical?') +
+      '</span><b>' + L('去溯源 →', 'Trace →') + '</b></button>';
     // W(k)
     h += '<h3>' + L('最坏情况保留曲线', 'Worst-Case Survival Curve W(k)') + '<span class="badge ' + (cv.anyApprox ? 'amber' : 'cyan') + '">' + (cv.anyApprox ? L('空心点 = 近似值', 'hollow = heuristic upper bound') : L('全部为精确值', 'exact')) + '</span></h3>' +
       '<p class="hint">' + L('横着看：至多 k 个节点失效（k 是上限，不是“恰好 k 个”，按其中最坏的组合计算）；竖着看：最少还能保住多少目标。', 'W(k) = min over S ⊆ A, |S| ≤ k of |T \\ fail(S)| / |T|, A = attackable set.') + '</p>' +

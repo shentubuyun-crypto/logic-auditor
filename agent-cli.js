@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /* 逻辑审查器 · Agent 插件入口（零依赖 CLI + 标准 stdio MCP Server）
- * 直接复用 engine.js / scanner.js / explainer.js，不重复任何数学计算逻辑。
+ * 直接复用 engine.js / scanner.js / explainer.js / observe.js，不重复数学计算。
  * 用法：
  *   node agent-cli.js scan <目录> [--domain code|logic|workflow] [--scope entry|all|dirs] [--dirs a,b] [--mode linear|floor|adversarial] [--corr] [--lang plain|acad] [--max-nodes 80] [--json|--report]
  *   node agent-cli.js dsl  <文件或-> [--domain logic|code|workflow] [--mode linear|floor|adversarial] [--corr] [--lang plain|acad] [--json|--report]
  *   node agent-cli.js diff <改前目录或DSL> <改后目录或DSL> [--domain code|logic|workflow] [--corr] [--json]
+ *   node agent-cli.js observe <目录或DSL文件或-> [--pin 节点ID]... [--ok 节点ID]... [--down 节点ID]... [--budget 1000000] [--json|--report]
  *   node agent-cli.js --mcp
  */
 'use strict';
@@ -22,7 +23,7 @@ var SKIP_DIR = {
   '.next': 1, '.venv': 1, venv: 1, __pycache__: 1, vendor: 1, coverage: 1, '.idea': 1, '.vscode': 1
 };
 var MCP_VERSION = '2024-11-05';
-var PKG_VERSION = '1.9.1';
+var PKG_VERSION = '1.10.0';
 
 function posInt(v, fallback) {
   var n = Number(v);
@@ -192,8 +193,9 @@ function runAudit(graph, opts) {
   };
 }
 
-function auditCodebase(dirPath, opts) {
-  opts = opts || {};
+// Both commands use the same graph and target selection. Observation does
+// not run the surgery search, and a regular audit never runs observation.
+function loadCodebase(dirPath, opts) {
   var scan = collectFiles(dirPath, opts.maxFiles);
   if (!scan.files.length) {
     throw new Error('目录中没有可解析的 JS/TS、Python、Java 或 Rust 源文件：' + scan.absRoot);
@@ -203,6 +205,21 @@ function auditCodebase(dirPath, opts) {
   if (opts.scope && opts.scope !== 'entry') {
     SC.applyTargetScope(built.graph, opts.scope, opts.dirs || []);
   }
+  return {
+    graph: built.graph,
+    collected: scan.files.length,
+    stats: Object.assign({}, built.stats, {
+      root: scan.absRoot,
+      skippedLarge: scan.skippedLarge,
+      truncatedFiles: scan.truncatedFiles,
+      dirs: SC.listDirs(built.graph).slice(0, 12)
+    })
+  };
+}
+
+function auditCodebase(dirPath, opts) {
+  opts = opts || {};
+  var built = loadCodebase(dirPath, opts);
   var notes = [], isEn = opts.lang === 'acad';
   if (built.stats.truncated) {
     var omitted = built.stats.linked - built.stats.kept;
@@ -211,13 +228,13 @@ function auditCodebase(dirPath, opts) {
       ? 'Repository has ' + built.stats.linked + ' linked files; only the top ' + built.stats.kept + ' core files by reference count were analysed (' + omitted + ' omitted, so cycle and target counts reflect this core subgraph only). Pass --max-nodes ' + recMax + ' to analyse all files.'
       : '仓库共有 ' + built.stats.linked + ' 个有内部依赖的文件，本次默认只分析了按引用频次最核心的 ' + built.stats.kept + ' 个（另有 ' + omitted + ' 个低频文件未计入，以上环数与目标数只反映核心子图）；加 --max-nodes ' + recMax + ' 可分析全部文件。');
   }
-  if (scan.truncatedFiles) {
+  if (built.stats.truncatedFiles) {
     notes.push(isEn
-      ? 'Source file collection hit the ' + scan.files.length + '-file limit; some files in the directory were not scanned.'
-      : '源码文件采集已达 ' + scan.files.length + ' 个上限，目录内另有文件未参与扫描。');
+      ? 'Source file collection hit the ' + built.collected + '-file limit; some files in the directory were not scanned.'
+      : '源码文件采集已达 ' + built.collected + ' 个上限，目录内另有文件未参与扫描。');
   }
   var res = runAudit(built.graph, {
-    name: opts.name || path.basename(scan.absRoot),
+    name: opts.name || path.basename(built.stats.root),
     domain: opts.domain || 'code',
     mode: opts.mode,
     correlated: opts.correlated,
@@ -225,12 +242,7 @@ function auditCodebase(dirPath, opts) {
     strict: opts.strict,
     scanNote: notes.join(' ')
   });
-  res.scanStats = Object.assign({}, built.stats, {
-    root: scan.absRoot,
-    skippedLarge: scan.skippedLarge,
-    truncatedFiles: scan.truncatedFiles,
-    dirs: SC.listDirs(built.graph).slice(0, 12)
-  });
+  res.scanStats = built.stats;
   return res;
 }
 
@@ -294,11 +306,112 @@ function compareAudits(beforePath, afterPath, opts) {
   };
 }
 
+/* ================= 单点故障观测（显式调用） ================= */
+function observationReport(r, lang) {
+  var en = lang === 'acad';
+  function L(zh, english) { return en ? english : zh; }
+  var lines = [L('单点故障定位', 'Single-fault localization') + ' · ' + r.name];
+  var s = r.scanStats;
+  if (s && (s.truncated || s.truncatedFiles || s.skippedLarge)) {
+    lines.push(L('仅分析已保留的子图。已保留/关联文件 ', 'Results cover the retained subgraph only. Retained/linked files: ') +
+      s.kept + '/' + s.linked + L('，跳过大文件 ', ', large files skipped: ') + s.skippedLarge +
+      (s.truncatedFiles ? L('，已达到文件采集上限', ', file collection capped') : ''));
+  }
+  if (r.status === 'unsupported') {
+    lines.push(L('无法给出定位方案。请检查图规模、活动目标及覆盖关系。', 'No plan. Check graph size, active targets and overrides.') + ' (' + r.reason + ')');
+    return lines.join('\n');
+  }
+  function show(id) { return id === null ? L('正常', 'healthy') : JSON.stringify(id); }
+  function list(ids) {
+    return ids.slice(0, 10).map(show).join(', ') +
+      (ids.length > 10 ? L(' …（完整列表见 --json）', ' … (full list in --json)') : '');
+  }
+  lines.push(L('分别模拟正常和每个活动实体节点失效（含目标），只查看可用性。', 'Compare healthy and each single active real-node failure, including targets, by availability alone.'));
+  if (r.pinned.length) lines.push(L('已有观测点：', 'Pinned: ') + list(r.pinned));
+  lines.push(L('当前看不出异常的故障数：', 'Currently hidden failures: ') + r.current.hidden.length +
+    (r.current.hidden.length ? ' · ' + list(r.current.hidden) : ''));
+  lines.push((r.status === 'exact'
+    ? L('最少增设观测点：', 'Minimum additions: ') + r.upper
+    : L('预算内仅证得增设数量范围：', 'Budget reached. Additional point count is bounded by ') + r.lower + '–' + r.upper) +
+    (r.recommended.length ? ' · ' + list(r.recommended) : ''));
+  lines.push(L('可唯一定位的故障数，当前 → 增设后：', 'Uniquely identifiable failures, current → planned: ') +
+    r.current.unique + ' → ' + r.after.unique + ' / ' + r.faults.length);
+  if (r.after.groups.length) {
+    lines.push(L('用尽可选观测点仍无法区分的组数：', 'Groups indistinguishable even with all available points: ') +
+      r.after.groups.length + L('，例如 ', ', e.g. ') + list(r.after.groups[0]));
+  }
+  if (r.paradox.length) lines.push(L('覆盖冲突：', 'Override conflicts: ') + list(r.paradox));
+  if (r.match) {
+    lines.push(r.match.matches.length
+      ? L('符合当前读数的情形：', 'Consistent scenarios: ') + list(r.match.matches)
+      : L('读数与正常及全部单点故障情形都不符。请复核读数、模型和多点失效。', 'No healthy or single-fault case matches. Recheck readings, graph and concurrent failures.'));
+    var next = r.match.next;
+    if (next) lines.push((next.pinned
+      ? L('建议下一问（现有测点）：', 'Next check (existing): ')
+      : L('建议下一问（额外测点）：', 'Next check (additional): ')) + show(next.id) +
+      L(' · 可用/不可用各保留 ', ' · remaining if up/down: ') + next.yes + '/' + next.no);
+  }
+  return lines.join('\n');
+}
+
+function observeDependencies(args) {
+  var O = require('./observe.js');
+  var fromPath = args.path !== undefined;
+  if (fromPath === (args.dsl !== undefined) || (fromPath && (typeof args.path !== 'string' || !args.path.trim()))) {
+    throw new Error('observe 需要且仅接受一个 path 或 dsl');
+  }
+  if (args.budget !== undefined && (!Number.isInteger(args.budget) || args.budget < 0 || args.budget > O.MAX_BUDGET)) {
+    throw new Error('budget 必须是 0 到 ' + O.MAX_BUDGET + ' 的整数');
+  }
+  if (args.maxNodes !== undefined && (!Number.isInteger(args.maxNodes) || args.maxNodes < 1 || args.maxNodes > O.MAX_N)) {
+    throw new Error('maxNodes 必须是 1 到 ' + O.MAX_N + ' 的整数');
+  }
+  if (args.pinned !== undefined && (!Array.isArray(args.pinned) ||
+      args.pinned.some(function (id) { return typeof id !== 'string' || !id; }))) {
+    throw new Error('pinned 应为节点 ID 数组');
+  }
+  var dsl = args.dsl, built;
+  if (fromPath) {
+    var stat = fs.statSync(args.path);
+    if (stat.isDirectory()) {
+      if (args.scope && !['entry', 'all', 'dirs'].includes(args.scope)) throw new Error('scope 应为 entry / all / dirs');
+      if (args.scope === 'dirs' && (!Array.isArray(args.dirs) || !args.dirs.length ||
+          args.dirs.some(function (d) { return typeof d !== 'string'; }))) throw new Error('scope=dirs 需要目录列表');
+      built = loadCodebase(args.path, {maxNodes:args.maxNodes, scope:args.scope, dirs:args.dirs, includeTests:args.includeTests});
+      if (args.scope === 'dirs' && !built.graph.nodes.some(function (n) { return n.target; })) {
+        throw new Error('指定目录范围没有匹配任何保留节点');
+      }
+    } else {
+      if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error('请输入不超过 512 KiB 的 DSL 文件');
+      dsl = fs.readFileSync(args.path, 'utf8');
+    }
+  }
+  if (!built) {
+    if (typeof dsl !== 'string' || Buffer.byteLength(dsl) > MAX_FILE_BYTES || dsl.includes('\0')) {
+      throw new Error('需要不超过 512 KiB 的 DSL 文本');
+    }
+    built = SC.parseDSL(dsl);
+    if (built.errors.length) throw new Error('DSL L' + built.errors[0].line + ': ' + built.errors[0].msg);
+  }
+  if (!built.graph.nodes.length) throw new Error('没有可分析的节点');
+  var c = built.graph.nodes.length <= O.MAX_N ? E.compile(built.graph) : null;
+  var plan = c ? O.analyze(c, { pinned: args.pinned, budget: args.budget }) : { status: 'unsupported', reason: 'size' };
+  if (plan.reason === 'pinned') throw new Error('pinned / --pin 请指定图中可观测的非目标节点 ID');
+  var out = Object.assign({version: PKG_VERSION, name: fromPath ? path.basename(path.resolve(args.path)) : 'DSL'}, plan);
+  if (built.stats) out.scanStats = built.stats;
+  if (plan.status !== 'unsupported' && args.readings !== undefined) {
+    out.match = O.match(c, plan, args.readings);
+    if (out.match.status !== 'exact') throw new Error('readings 只能包含可观测节点，每个 id 只出现一次，ok 须为布尔值');
+  }
+  out.plainReport = observationReport(out, args.lang);
+  return out;
+}
+
 /* ================= 标准 MCP JSON-RPC 2.0 处理器 ================= */
 var MCP_TOOLS = [
   {
     name: 'audit_codebase',
-    description: 'Scan a local code directory (JS/TS, Python, Java, Rust) with Logic Auditor v1.9.1 (strict proof contract + Vol. XXV weight-preserving split analysis). Returns deterministic JSON with cycles, top single points of failure, strictly proven lossless surgeries, weight-preserving split certificates, cycle-shrinking symbol extractions, and a plain-text report.',
+    description: 'Scan a local code directory (JS/TS, Python, Java, Rust) with Logic Auditor v' + PKG_VERSION + ' (strict proof contract + Vol. XXV weight-preserving split analysis). Returns deterministic JSON with cycles, top single points of failure, strictly proven lossless surgeries, weight-preserving split certificates, cycle-shrinking symbol extractions, and a plain-text report.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -317,7 +430,7 @@ var MCP_TOOLS = [
   },
   {
     name: 'audit_dsl',
-    description: 'Audit a dependency graph in Logic Auditor DSL format (workflows, architecture specs, legal rules, narratives) under the v1.9.1 strict proof contract. Returns deterministic mathematical findings, proven lossless surgeries, pseudo-redundancy, and plain report.',
+    description: 'Audit a dependency graph in Logic Auditor DSL format (workflows, architecture specs, legal rules, narratives) under the v' + PKG_VERSION + ' strict proof contract. Returns deterministic mathematical findings, proven lossless surgeries, pseudo-redundancy, and plain report.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -344,6 +457,30 @@ var MCP_TOOLS = [
         includeTests: { type: 'boolean', description: 'Include test files when comparing directories (default: false).' }
       },
       required: ['beforePath', 'afterPath']
+    }
+  },
+  {
+    name: 'observe_dependencies',
+    description: 'Plan additional availability probes for single-fault localization. Supply either path or dsl. Returns exact or bounded costs and groups indistinguishable even after adding probes. Reads the local graph only.',
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Local code directory or DSL file.' },
+        dsl: { type: 'string', description: 'Logic Auditor DSL text.' },
+        pinned: { type: 'array', items: { type: 'string' }, description: 'IDs of existing non-target observation points.' },
+        readings: {
+          type: 'array', description: 'Optional available/unavailable node readings. Each ID can occur once.',
+          items: {type:'object', properties:{id:{type:'string'}, ok:{type:'boolean'}}, required:['id','ok']}
+        },
+        budget: { type: 'integer', minimum: 0, maximum: 5000000, description: 'Search work limit. Zero uses only initial bounds.' },
+        lang: { type: 'string', enum: ['plain', 'acad'] },
+        maxNodes: { type: 'integer', minimum: 1, maximum: 250, description: 'Directory core size, default 80.' },
+        includeTests: { type: 'boolean' },
+        scope: { type: 'string', enum: ['entry', 'all', 'dirs'] },
+        dirs: { type: 'array', items: { type: 'string' } }
+      },
+      oneOf: [{required: ['path']}, {required: ['dsl']}]
     }
   }
 ];
@@ -379,6 +516,7 @@ function handleRpc(msg) {
       if (tname === 'audit_codebase') data = auditCodebase(args.path, args);
       else if (tname === 'audit_dsl') data = auditDSL(args.dsl, args);
       else if (tname === 'compare_audits') data = compareAudits(args.beforePath, args.afterPath, args);
+      else if (tname === 'observe_dependencies') data = observeDependencies(args);
       else {
         return { jsonrpc: '2.0', id: id, result: { isError: true, content: [{ type: 'text', text: 'Unknown tool: ' + tname }] } };
       }
@@ -453,6 +591,12 @@ function parseArgs(argv) {
     var a = argv[i];
     if (a === '--mcp' || a === '--json' || a === '--report' || a === '--corr' || a === '--include-tests' || a === '--help' || a === '-h') {
       flags[a.replace(/^-+/, '')] = true;
+    } else if (/^--(pin|ok|down)(=|$)/.test(a)) {
+      var key = a.split('=')[0];
+      var id = a === key ? argv[++i] : a.slice(key.length + 1);
+      if (!id || (a === key && id.startsWith('--'))) throw new Error(key + ' 需要一个节点 ID');
+      if (key === '--pin') (flags.pins || (flags.pins = [])).push(id);
+      else (flags.readings || (flags.readings = [])).push({id:id, ok:key === '--ok'});
     } else if (a.slice(0, 2) === '--' && i + 1 < argv.length) {
       flags[a.slice(2)] = argv[++i];
     } else {
@@ -470,7 +614,8 @@ function usage() {
     '  node agent-cli.js scan <dir> [--domain code|logic|workflow] [--scope entry|all|dirs] [--dirs a,b] [--mode linear|floor|adversarial] [--corr] [--include-tests] [--lang plain|acad] [--max-nodes 80] [--json|--report]',
     '  node agent-cli.js dsl  <file|-> [--domain logic|code|workflow] [--mode linear|floor|adversarial] [--corr] [--lang plain|acad] [--json|--report]',
     '  node agent-cli.js diff <before> <after> [--domain code|logic|workflow] [--corr] [--include-tests] [--json]',
-    '  node agent-cli.js --mcp    Start stdio MCP Server (tools: audit_codebase, audit_dsl, compare_audits)'
+    '  node agent-cli.js observe <dir|file|-> [--pin ID]... [--ok ID]... [--down ID]... [--budget 1000000] [--scope entry|all|dirs] [--dirs a,b] [--include-tests] [--max-nodes 80] [--lang plain|acad] [--json|--report]',
+    '  node agent-cli.js --mcp    Start stdio MCP Server (tools: ' + MCP_TOOLS.map(function (t) { return t.name; }).join(', ') + ')'
   ].join('\n');
 }
 
@@ -499,6 +644,15 @@ function main(argv) {
     var text = pos[1] === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(path.resolve(pos[1]), 'utf8');
     if (pos[1] !== '-') opts.name = path.basename(pos[1]);
     out = auditDSL(text, opts);
+  } else if (cmd === 'observe') {
+    if (pos.length !== 2 || !pos[1]) throw new Error('observe 需要一个目录、DSL 文件或 -');
+    if (pos[1] === '-') opts.dsl = fs.readFileSync(0, 'utf8');
+    else opts.path = pos[1];
+    if (f.budget !== undefined) opts.budget = f.budget.trim() ? Number(f.budget) : NaN;
+    if (f['max-nodes'] !== undefined) opts.maxNodes = Number(f['max-nodes']);
+    opts.pinned = f.pins;
+    opts.readings = f.readings;
+    out = observeDependencies(opts);
   } else if (cmd === 'diff') {
     if (!pos[1] || !pos[2]) throw new Error('diff 需要提供改前与改后两个路径');
     out = compareAudits(pos[1], pos[2], opts);
@@ -519,6 +673,7 @@ module.exports = {
   auditCodebase: auditCodebase,
   auditDSL: auditDSL,
   compareAudits: compareAudits,
+  observeDependencies: observeDependencies,
   handleRpc: handleRpc,
   MCP_TOOLS: MCP_TOOLS,
   PKG_VERSION: PKG_VERSION

@@ -24,9 +24,10 @@
    - **✍️ 写流程 / 贴逻辑**：几行 `谁 <- 依赖谁` 立刻体检，内置「协作流程示例」「辩论立论示例」和「复制 AI 提图提示词」。
    - **🤖 长文直提（BYOK）**：填入自备模型接口，直接把 SOP / 方案 / 设定抽成依赖图。
 2. 中间画布顶部显示**一句话总览**。**点击任意节点模拟失效，再点一次恢复**，实时看哪些目标受影响。顶栏 **`📚 案例库 ▾`** 内置 6 个示范案例（《几何原本》、费马大定理 / 巴塞尔问题、《美国宪法》、《三体》、代码电路、跨时区协作流程）。
-3. 右侧三个面板：
+3. 右侧四个面板：
    - **体检**：最坏情况保留曲线 W(k)（**至多 k 个节点**失效时，k 是上限，不是“恰好 k 个”，取其中最坏的组合）、单点失效后最低保留率、最大单点影响范围、高风险节点排行。
    - **手术单**：Top 3 优化方案，每张内置三步行动清单；支持代码工程 / 证明·法律·设定 / 协作·工作流三档场景切换、聚光灯预览、一键采纳与多步 `↩ 撤销`。
+   - **溯源**（v1.10.0）：找出被备用路遮蔽或互相混淆的单点故障，算出**最少需要增设的观测/健康检查点**（标注已证最少或上下界），支持填入已知读数逐步反查与手术前后定位能力对比，详见 [OBSERVABILITY.md](./OBSERVABILITY.md)。
    - **偏好分析**：支持三种排序偏好（重整体效率 / 重保底稳定 / 重防最坏情况）、同组相关冲击模拟，以及 3–5 题偏好快速校准（容错 $r = 1$）。
 4. 底部 **`📋 复制分析报告`** 一键复制纯文本分析报告（支持中 / 英双语）。
 
@@ -61,6 +62,9 @@ node agent-cli.js dsl <graph.dsl> --domain workflow --json
 
 # 对比重构前后两个目录或 DSL（校验循环依赖、W(1)、最大影响范围与无损项是否改善）
 node agent-cli.js diff <改前路径> <改后路径> --json
+
+# 规划最少观测点并按已知可用状态反查单点故障（读标准输入 -、DSL 文件或目录）
+printf '发布 <- 主站, 镜像 [or] [target]\n' | node agent-cli.js observe - --pin 主站 --ok 发布 --report
 ```
 
 ### 2. 作为 MCP Server 接入 Claude Code / Cursor / Codex
@@ -75,7 +79,7 @@ node agent-cli.js diff <改前路径> <改后路径> --json
   }
 }
 ```
-提供 3 个确定性工具：`audit_codebase`（扫描本地代码目录）、`audit_dsl`（分析任意 DSL 图谱）、`compare_audits`（对比重构前后是否改善且无退步）。
+提供 4 个确定性工具：`audit_codebase`（扫描本地代码目录）、`audit_dsl`（分析任意 DSL 图谱）、`compare_audits`（对比重构前后是否改善且无退步）、`observe_dependencies`（单点故障定位、最少健康检查探针规划与逐步排障）。
 
 ### 3. Agent Skill
 同目录附带 [SKILL.md](./SKILL.md)，引导编程 Agent 优先处理 `strictLossless: true` 的无损优化、诚实区分保权权衡与未获证边界，并在改完代码后自动复查。
@@ -103,7 +107,11 @@ node agent-cli.js diff <改前路径> <改后路径> --json
 
 ## 近期更新摘要
 
-> 完整引擎算法细节、v1.2–v1.9.1 历史记录与兼容性契约已归档至 [CHANGELOG.md](./CHANGELOG.md)。
+> 完整引擎算法细节、v1.2–v1.10.0 历史记录与兼容性契约已归档至 [CHANGELOG.md](./CHANGELOG.md)。
+
+### v1.10.0 更新（单点故障溯源与最少观测点）
+- **「溯源（Trace）」面板与 `observe.js`**：找出被备用路遮蔽或互相混淆的单点故障，算出最少需要增设的观测/健康检查点（`exact` 标「已证最少」，超预算诚实标 `bounded` 上下界），支持填入已知状态逐步反查、导出 JSON，并在手术预览时并排对比最低保留率 `W(1)` 与单点定位能力。
+- **CLI & MCP 扩展**：新增 `node agent-cli.js observe` 与只读 MCP 工具 `observe_dependencies`，保留原有认证口径不变。
 
 ### v1.9–v1.9.1 更新（Python 扫描、流程/论证剪循环与多条缩环搬家）
 - **Python 静态扫描对齐 `ast`**：先剥离三引号字符串与注释，默认忽略 `if TYPE_CHECKING:`（含 `typing.TYPE_CHECKING` / `t.TYPE_CHECKING`）块内导入；绝对导入只从最外层包目录起算，不与标准库 `json` / `typing` / `http` 误撞；修复 `from . import X` 回退本包 `__init__.py`，并支持包外脚本同目录导入（实测 `requests` / `flask` / `httpie` 主包内边集与 Python `ast` 一致）。
@@ -133,13 +141,14 @@ node agent-cli.js diff <改前路径> <改后路径> --json
 | `presets.js` | 六个内置案例（DSL）与彩蛋 |
 | `scanner.js` | DSL 解析 / 导出、代码依赖提取（实验功能，默认排除测试文件）、GitHub 扫描与 BYOK |
 | `explainer.js` | 纯函数解释层：三步行动清单、一句话总览、中英文纯文本报告、偏好校准状态机 |
+| `observe.js` / `trace-pane.js` | 单点故障定位、最少观测点规划与溯源界面，见 [OBSERVABILITY.md](./OBSERVABILITY.md) |
 | `app.js` | 画布渲染、交互、采纳撤销、偏好校准弹窗与报告复制 |
-| `agent-cli.js` | 零依赖 Agent 插件入口：CLI（`scan` / `dsl` / `diff`）与标准 stdio MCP Server（`--mcp`） |
+| `agent-cli.js` | 零依赖 Agent 插件入口：CLI（`scan` / `dsl` / `diff` / `observe`）与标准 stdio MCP Server（`--mcp`） |
 | `SKILL.md` | Agent Skill 使用说明 |
 | `PROOFS.md` | 支撑「无损」与保权标签的两条数学定理（单调改接定理、折叠定理）完整证明与反例 |
-| `CHANGELOG.md` | 引擎算法细节与 v1.2–v1.9.1 完整变更档案 |
+| `CHANGELOG.md` | 引擎算法细节与 v1.2–v1.10.0 完整变更档案 |
 | `LICENSE` | AGPL-3.0 开源协议 |
-| `selftest.js` | `node selftest.js`：全量单文件自测（500+ 断言） |
+| `selftest.js` / `observe.test.js` / `cli-observe.test.js` | 零依赖自动化测试套件 |
 
 ## 适用边界
 
