@@ -302,7 +302,7 @@
       treeSize: treeSize, dagSize: dagSize,
       reuse: dagSize ? treeSize / dagSize : 1,                      // 展开倍数（×）
       compression: treeSize > 0 ? 1 - dagSize / treeSize : 0,       // 压缩率
-      selfRef: c.E ? c.feedbackEdges / c.E : 0,                     // 净自指度：落在环内的依赖边占比
+      selfRef: c.E ? c.feedbackEdges / c.E : 0,                     // 落在循环内的依赖边占比（兼容字段名）
       feedbackEdges: c.feedbackEdges, roots: roots, orGates: ors, targets: c.T, dormant: dorm
     };
   }

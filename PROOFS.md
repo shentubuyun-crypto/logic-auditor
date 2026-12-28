@@ -107,3 +107,9 @@ $$\operatorname{score}_{G'}(S) = \sum_{t \in T \setminus \{u\}} \mathbf{1}[t \no
 - $E[Y]$ 用无精度误差的有理数（`BigInt` 分子 / 分母）精确加权求和并做零容差比较。
 
 只要有一项超出枚举预算，引擎绝不以 1500 轮抽样估计或启发式上界冒充证明，直接标为「尚未获证（待核验）」。
+
+---
+
+作者：Buyun Shentu，2026 年 12 月。引用请注明：
+Buyun Shentu, "Logic Auditor: Proofs of the lossless and weight-preserving certificates", 2026. https://github.com/shentubuyun-crypto/logic-auditor/blob/main/PROOFS.md
+
