@@ -23,7 +23,7 @@ var SKIP_DIR = {
   '.next': 1, '.venv': 1, venv: 1, __pycache__: 1, vendor: 1, coverage: 1, '.idea': 1, '.vscode': 1
 };
 var MCP_VERSION = '2024-11-05';
-var PKG_VERSION = '1.10.1';
+var PKG_VERSION = '1.11.0';
 
 function posInt(v, fallback) {
   var n = Number(v);
@@ -248,7 +248,16 @@ function auditCodebase(dirPath, opts) {
 
 function auditDSL(dslText, opts) {
   opts = opts || {};
-  var parsed = SC.parseDSL(String(dslText || ''));
+  var raw = String(dslText || '');
+  var yamlParsed = SC.looksLikeConfigYAML && SC.looksLikeConfigYAML(raw, opts.name) ? SC.parseConfigYAML(raw, opts.name) : null;
+  if (yamlParsed && yamlParsed.graph.nodes.length) {
+    var yOpts = Object.assign({ domain: 'workflow', name: yamlParsed.title }, opts);
+    var yRes = runAudit(yamlParsed.graph, yOpts);
+    yRes.sourceFormat = yamlParsed.kind;
+    yRes.parseErrors = [];
+    return yRes;
+  }
+  var parsed = SC.parseDSL(raw);
   if (!parsed.graph.nodes.length) {
     throw new Error('DSL 中没有解析出有效节点' + (parsed.errors.length ? '：' + parsed.errors.join('；') : ''));
   }
@@ -310,7 +319,7 @@ function compareAudits(beforePath, afterPath, opts) {
 function observationReport(r, lang) {
   var en = lang === 'acad';
   function L(zh, english) { return en ? english : zh; }
-  var lines = [L('单点故障定位', 'Single-fault localization') + ' · ' + r.name];
+  var lines = [L('单点故障定位', 'Single-fault localization') + ' · ' + r.name + (r.sourceFormat ? ' [' + r.sourceFormat + ']' : '')];
   var s = r.scanStats;
   if (s && (s.truncated || s.truncatedFiles || s.skippedLarge)) {
     lines.push(L('仅分析已保留的子图。已保留/关联文件 ', 'Results cover the retained subgraph only. Retained/linked files: ') +
@@ -354,6 +363,15 @@ function observationReport(r, lang) {
   }
   if (r.paradox.length) lines.push(L('覆盖冲突：', 'Override conflicts: ') + list(r.paradox));
   if (r.match) {
+    if (r.match.suspect && r.match.suspect.length) {
+      lines.push(L('疑似（慢/异常）节点（不做硬排除）：', 'Suspect (slow/degraded, soft-focus): ') + list(r.match.suspect));
+      if (r.match.prioritized && r.match.prioritized.length) {
+        lines.push(L('优先排查（能解释疑似点）：', 'Priority suspects: ') +
+          r.match.prioritized.slice(0, 10).map(function (x) {
+            return show(x.id) + (x.total > 1 ? '(' + x.explained + '/' + x.total + ')' : '');
+          }).join(', '));
+      }
+    }
     lines.push(r.match.matches.length
       ? L('符合当前读数的情形：', 'Consistent scenarios: ') + list(r.match.matches)
       : L('读数与正常及全部单点故障情形都不符。请复核读数、模型和多点失效。', 'No healthy or single-fault case matches. Recheck readings, graph and concurrent failures.'));
@@ -361,7 +379,10 @@ function observationReport(r, lang) {
     if (next) lines.push((next.pinned
       ? L('建议下一问（现有测点）：', 'Next check (existing): ')
       : L('建议下一问（额外测点）：', 'Next check (additional): ')) + show(next.id) +
-      L(' · 可用/不可用各保留 ', ' · remaining if up/down: ') + next.yes + '/' + next.no);
+      (next.focus
+        ? L(' · 最高嫌疑层中可用/不可用各剩 ', ' · top-tier up/down: ') + next.focusYes + '/' + next.focusNo +
+          L('（全部 ', ' (all ') + next.yes + '/' + next.no + L('）', ')')
+        : L(' · 可用/不可用各保留 ', ' · remaining if up/down: ') + next.yes + '/' + next.no));
   }
   return lines.join('\n');
 }
@@ -385,7 +406,11 @@ function observeDependencies(args) {
       args.pinned.some(function (id) { return typeof id !== 'string' || !id; }))) {
     throw new Error('pinned 应为节点 ID 数组');
   }
-  var dsl = args.dsl, built;
+  if (args.suspect !== undefined && (!Array.isArray(args.suspect) ||
+      args.suspect.some(function (id) { return typeof id !== 'string' || !id; }))) {
+    throw new Error('suspect / --suspect 应为节点 ID 数组');
+  }
+  var dsl = args.dsl, built, sourceFormat = '', sourceTitle = '';
   if (fromPath) {
     var stat = fs.statSync(args.path);
     if (stat.isDirectory()) {
@@ -397,29 +422,40 @@ function observeDependencies(args) {
         throw new Error('指定目录范围没有匹配任何保留节点');
       }
     } else {
-      if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error('请输入不超过 512 KiB 的 DSL 文件');
+      if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error('请输入不超过 512 KiB 的 DSL 或 YAML 文件');
       dsl = fs.readFileSync(args.path, 'utf8');
     }
   }
   if (!built) {
     if (typeof dsl !== 'string' || Buffer.byteLength(dsl) > MAX_FILE_BYTES || dsl.includes('\0')) {
-      throw new Error('需要不超过 512 KiB 的 DSL 文本');
+      throw new Error('需要不超过 512 KiB 的 DSL 或 YAML 文本');
     }
-    built = SC.parseDSL(dsl);
-    if (built.errors.length) throw new Error('DSL L' + built.errors[0].line + ': ' + built.errors[0].msg);
+    var fname = fromPath ? args.path : '';
+    var yp = SC.looksLikeConfigYAML && SC.looksLikeConfigYAML(dsl, fname) ? SC.parseConfigYAML(dsl, fname) : null;
+    if (yp && yp.graph.nodes.length) {
+      built = { graph: yp.graph };
+      sourceFormat = yp.kind;
+      sourceTitle = yp.title;
+    } else {
+      built = SC.parseDSL(dsl);
+      if (built.errors.length) throw new Error('DSL L' + built.errors[0].line + ': ' + built.errors[0].msg);
+    }
   }
   if (!built.graph.nodes.length) throw new Error('没有可分析的节点');
   var c = built.graph.nodes.length <= O.MAX_N ? E.compile(built.graph) : null;
   var plan = c ? O.analyze(c, { pinned: args.pinned, budget: args.budget }) : { status: 'unsupported', reason: 'size' };
   if (plan.reason === 'pinned') throw new Error('pinned / --pin 请指定图中可观测的非目标节点 ID');
-  var out = Object.assign({version: PKG_VERSION, name: fromPath ? path.basename(path.resolve(args.path)) : 'DSL'}, plan);
+  var out = Object.assign({version: PKG_VERSION, name: sourceTitle || (fromPath ? path.basename(path.resolve(args.path)) : 'DSL')}, plan);
+  if (sourceFormat) out.sourceFormat = sourceFormat;
   if (built.stats) out.scanStats = built.stats;
   if (plan.status !== 'unsupported' && args.topK !== undefined) {
     out.budgetPlan = O.budgetPlan(c, plan, args.topK);
   }
-  if (plan.status !== 'unsupported' && args.readings !== undefined) {
-    out.match = O.match(c, plan, args.readings);
-    if (out.match.status !== 'exact') throw new Error('readings 只能包含可观测节点，每个 id 只出现一次，ok 须为布尔值');
+  if (plan.status !== 'unsupported' && (args.readings !== undefined || (args.suspect && args.suspect.length))) {
+    var hardReadings = args.readings !== undefined ? args.readings : [];
+    var mOpts = args.suspect && args.suspect.length ? { suspect: args.suspect } : undefined;
+    out.match = O.match(c, plan, hardReadings, mOpts);
+    if (out.match.status !== 'exact') throw new Error('readings / suspect 只能包含可观测节点，每个 id 只出现一次且不可同时既硬判定又疑似，ok 须为布尔值');
   }
   out.plainReport = observationReport(out, args.lang);
   return out;
@@ -448,11 +484,11 @@ var MCP_TOOLS = [
   },
   {
     name: 'audit_dsl',
-    description: 'Audit a dependency graph in Logic Auditor DSL format (workflows, architecture specs, legal rules, narratives) under the v' + PKG_VERSION + ' strict proof contract. Returns deterministic mathematical findings, proven lossless surgeries, pseudo-redundancy, and plain report.',
+    description: 'Audit a dependency graph in Logic Auditor DSL, Docker Compose YAML, or GitHub Actions workflow YAML under the v' + PKG_VERSION + ' strict proof contract. Returns deterministic mathematical findings, proven lossless surgeries, pseudo-redundancy, and plain report.',
     inputSchema: {
       type: 'object',
       properties: {
-        dsl: { type: 'string', description: 'Logic Auditor DSL text.' },
+        dsl: { type: 'string', description: 'Logic Auditor DSL, docker-compose.yml, or GitHub Actions workflow YAML text.' },
         name: { type: 'string', description: 'Optional display title.' },
         domain: { type: 'string', enum: ['logic', 'code', 'workflow'], description: 'Domain (default: inferred from DSL or logic).' },
         mode: { type: 'string', enum: ['linear', 'floor', 'adversarial'], description: 'Ranking preference (default: linear).' },
@@ -484,13 +520,14 @@ var MCP_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'Local code directory or DSL file.' },
-        dsl: { type: 'string', description: 'Logic Auditor DSL text.' },
+        path: { type: 'string', description: 'Local code directory, DSL file, or Docker Compose / GitHub Actions YAML file.' },
+        dsl: { type: 'string', description: 'Logic Auditor DSL text, or Docker Compose / GitHub Actions YAML text.' },
         pinned: { type: 'array', items: { type: 'string' }, description: 'IDs of existing non-target observation points.' },
         readings: {
-          type: 'array', description: 'Optional available/unavailable node readings. Each ID can occur once.',
+          type: 'array', description: 'Optional confirmed available/unavailable node readings. Each ID can occur once.',
           items: {type:'object', properties:{id:{type:'string'}, ok:{type:'boolean'}}, required:['id','ok']}
         },
+        suspect: { type: 'array', items: { type: 'string' }, description: 'Optional slow/degraded/uncertain node IDs (soft-focus only; never hard-eliminates scenarios).' },
         budget: { type: 'integer', minimum: 0, maximum: 5000000, description: 'Search work limit. Zero uses only initial bounds.' },
         topK: { type: 'integer', minimum: 0, maximum: 250, description: 'Optional probe budget K to compute the most cost-effective K permanent probes.' },
         lang: { type: 'string', enum: ['plain', 'acad'] },
@@ -610,11 +647,12 @@ function parseArgs(argv) {
     var a = argv[i];
     if (a === '--mcp' || a === '--json' || a === '--report' || a === '--corr' || a === '--include-tests' || a === '--help' || a === '-h') {
       flags[a.replace(/^-+/, '')] = true;
-    } else if (/^--(pin|ok|down)(=|$)/.test(a)) {
+    } else if (/^--(pin|ok|down|suspect)(=|$)/.test(a)) {
       var key = a.split('=')[0];
       var id = a === key ? argv[++i] : a.slice(key.length + 1);
       if (!id || (a === key && id.startsWith('--'))) throw new Error(key + ' 需要一个节点 ID');
       if (key === '--pin') (flags.pins || (flags.pins = [])).push(id);
+      else if (key === '--suspect') (flags.suspect || (flags.suspect = [])).push(id);
       else (flags.readings || (flags.readings = [])).push({id:id, ok:key === '--ok'});
     } else if (a.slice(0, 2) === '--' && i + 1 < argv.length) {
       flags[a.slice(2)] = argv[++i];
@@ -633,7 +671,7 @@ function usage() {
     '  node agent-cli.js scan <dir> [--domain code|logic|workflow] [--scope entry|all|dirs] [--dirs a,b] [--mode linear|floor|adversarial] [--corr] [--include-tests] [--lang plain|acad] [--max-nodes 80] [--json|--report]',
     '  node agent-cli.js dsl  <file|-> [--domain logic|code|workflow] [--mode linear|floor|adversarial] [--corr] [--lang plain|acad] [--json|--report]',
     '  node agent-cli.js diff <before> <after> [--domain code|logic|workflow] [--corr] [--include-tests] [--json]',
-    '  node agent-cli.js observe <dir|file|-> [--pin ID]... [--ok ID]... [--down ID]... [--top-k K] [--budget 1000000] [--scope entry|all|dirs] [--dirs a,b] [--include-tests] [--max-nodes 80] [--lang plain|acad] [--json|--report]',
+    '  node agent-cli.js observe <dir|file|-> [--pin ID]... [--ok ID]... [--down ID]... [--suspect ID]... [--top-k K] [--budget 1000000] [--scope entry|all|dirs] [--dirs a,b] [--include-tests] [--max-nodes 80] [--lang plain|acad] [--json|--report]',
     '  node agent-cli.js --mcp    Start stdio MCP Server (tools: ' + MCP_TOOLS.map(function (t) { return t.name; }).join(', ') + ')'
   ].join('\n');
 }
@@ -664,7 +702,7 @@ function main(argv) {
     if (pos[1] !== '-') opts.name = path.basename(pos[1]);
     out = auditDSL(text, opts);
   } else if (cmd === 'observe') {
-    if (pos.length !== 2 || !pos[1]) throw new Error('observe 需要一个目录、DSL 文件或 -');
+    if (pos.length !== 2 || !pos[1]) throw new Error('observe 需要一个目录、DSL / YAML 文件或 -');
     if (pos[1] === '-') opts.dsl = fs.readFileSync(0, 'utf8');
     else opts.path = pos[1];
     if (f.budget !== undefined) opts.budget = f.budget.trim() ? Number(f.budget) : NaN;
@@ -672,6 +710,7 @@ function main(argv) {
     if (f['max-nodes'] !== undefined) opts.maxNodes = Number(f['max-nodes']);
     opts.pinned = f.pins;
     opts.readings = f.readings;
+    opts.suspect = f.suspect;
     out = observeDependencies(opts);
   } else if (cmd === 'diff') {
     if (!pos[1] || !pos[2]) throw new Error('diff 需要提供改前与改后两个路径');

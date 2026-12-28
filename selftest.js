@@ -2211,12 +2211,12 @@ console.log('v1.9 · Python AST 对齐扫描与流程/论证剪循环收口');
     && rmNodeMap['结论2'] && rmNodeMap['结论2'].gate === 'or'
     && trCn.scanStats.truncated === true && /扫描范围说明：.*6 个有内部依赖的文件.*3 个.*--max-nodes 1000/.test(trCn.plainReport)
     && trEn.scanStats.truncated === true && /Scope \/ truncation note:.*6 linked files.*3 core files.*--max-nodes 1000/.test(trEn.plainReport)
-    && CLI10.PKG_VERSION === '1.10.1' && trCn.version === CLI10.PKG_VERSION && /v1\.10\.1/.test(mcpDescs) && !/v1\.6/.test(mcpDescs)
+    && CLI10.PKG_VERSION === '1.11.0' && trCn.version === CLI10.PKG_VERSION && /v1\.11\.0/.test(mcpDescs) && !/v1\.6/.test(mcpDescs)
     && /scanNote: truncNote, lang: S\.lang \}\);/.test(app10),
-    'v1.9.1 公开前收口：README DSL 示例照抄可准确解析为 workflow（AND/OR 节点不撞名），CLI 中英文报告与网页复制报告均在截断时写明只分析了核心子图及 --max-nodes 用法，agent-cli 版本与 MCP 描述同步升级至 1.10.1');
+    'v1.9.1 公开前收口：README DSL 示例照抄可准确解析为 workflow（AND/OR 节点不撞名），CLI 中英文报告与网页复制报告均在截断时写明只分析了核心子图及 --max-nodes 用法，agent-cli 版本与 MCP 描述同步升级至 1.11.0');
 })();
 
-// v1.10.1 — single-fault localization smoke test (full suite in observe.test.js / cli-observe.test.js)
+// v1.10.1–v1.11.0 — single-fault localization, suspect soft-focus, and Compose/Actions YAML auto-extraction
 (function () {
   var O = require('./observe.js');
   var graph = load('结果 <- 主, 备 [or] [target]'), result = O.analyze(graph);
@@ -2227,6 +2227,13 @@ console.log('v1.9 · Python AST 对齐扫描与流程/论证剪循环收口');
     && bp.status === 'exact' && bp.probes.length === 1 && bp.after.largest === 2
     && matches.matches.length === 3 && matches.matches.includes(null) && matches.next,
     'v1.10.1 单点定位：逐步排查最多/平均次数、预算内只装 1 个探针与补两点全区分全部通过');
+  var comp = S.parseConfigYAML('services:\n  db:\n    image: pg\n  api:\n    depends_on:\n      - db\n  web:\n    depends_on: [api]\n', 'docker-compose.yml');
+  var gha = S.parseConfigYAML('name: Build\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          needs: bogus\n  ship:\n    needs: test\n', '.github/workflows/ci.yml');
+  var compC = E.compile(comp.graph), compRes = O.analyze(compC), susp = O.match(compC, compRes, [], { suspect: ['api'] });
+  ok(comp && comp.kind === 'docker-compose' && comp.stats.nodes === 3 && comp.stats.edges === 2
+    && gha && gha.kind === 'github-actions' && gha.stats.nodes === 2 && gha.stats.edges === 1
+    && susp.status === 'exact' && susp.matches.length === 4 && susp.prioritized.length === 2 && susp.next && susp.next.focus === true,
+    'v1.11.0 部署/CI 配置自动抽图与疑似软聚焦：Docker Compose / GitHub Actions YAML 准确提取且跳过块标量，suspect 不做硬排除并优先二分高嫌疑分支');
 })();
 
 console.log(fails ? '\n有 ' + fails + ' 项未通过' : '\n全部通过');

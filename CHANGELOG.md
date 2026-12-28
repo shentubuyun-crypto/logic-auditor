@@ -1,6 +1,15 @@
-# Logic Auditor 技术说明与更新日志（v1.0–v1.10.1）
+# Logic Auditor 技术说明与更新日志（v1.0–v1.11.0）
 
-本文件归档引擎内部算法细节、v1.2–v1.10.1 迭代变更与兼容性契约。快速上手与 Agent 接入请看 [README.md](./README.md)。
+本文件归档引擎内部算法细节、v1.2–v1.11.0 迭代变更与兼容性契约。快速上手与 Agent 接入请看 [README.md](./README.md)。
+
+## v1.11.0 · Docker Compose / GitHub Actions 自动抽图与「疑似（慢/异常）」排障
+
+- **真实部署与 CI 配置自动提取**（零外部依赖，`scanner.js` `parseConfigYAML` / `looksLikeConfigYAML`）：
+  - **Docker Compose**（`docker-compose.yml` / `compose.yml`）：自动解析 `services`、`depends_on`（列表、行内数组、长对象 `condition`）、`links`、`volumes_from`、`network_mode: service:...`，并把多服务共享的 `networks` 自动标为同组 `group`（支持同组共因冲击模拟）。
+  - **GitHub Actions**（`.github/workflows/*.yml`）：自动解析 `jobs`、`needs`（标量、行内数组、多行/同缩进块列表）、`name`、`runs-on`（作为 Runner 分组）以及 `if: always()/failure()` 备注，并严格跳过 `|` / `>` 多行块标量（避免 `run: |` 内嵌脚本误触发）。
+  - 全面打通网页导入（`📄 导入 Compose / Actions`、底部 `⬆ 导入图谱`、单文件拖拽、DSL 粘贴一键转换）、CLI（`dsl` / `observe` / `diff`）与 MCP（`audit_dsl` / `observe_dependencies` / `compare_audits`）。
+- **「疑似（慢/异常）」软聚焦排障**（`observe.js` `match(..., { suspect })` / `trace-pane.js` / CLI `--suspect` / MCP `suspect`）：
+  - 在硬判定的 `可用 / 不可用` 之外新增第 4 档 `疑似（慢/异常）`：绝不武断硬排除任何逻辑相容情形（避免对慢/超时/部分退化节点误杀真凶），而是按“能解释几个疑似点”自动分出「优先排查」层，并让「建议下一步查」优先在最高嫌疑层内做二分。
 
 ## v1.10.1 · 逐步排查置顶、预算内常驻探针与出处补齐
 

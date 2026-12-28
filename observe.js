@@ -199,13 +199,15 @@
   function graphKey(c) {
     return JSON.stringify([c.targets,c.g.nodes.map(n=>[n.id,n.gate,n.deps,n.overrides,n.virtual,n.target])]);
   }
-  function match(c,result,readings) {
+  function match(c,result,readings,options) {
     const session=sessions.get(result);
     if (!session || session.graph!==c || graphKey(c)!==session.key)
       return { status:'unsupported', reason:'stale' };
     const { rows, ids, offset }=session;
     const invalid={status:'unsupported',reason:'readings'};
     if (!Array.isArray(readings) || readings.length>ids.length) return invalid;
+    if (options!==undefined && options!==null && (typeof options!=='object' || Array.isArray(options)))
+      return invalid;
     const seen=new Set();
     let remaining=rows;
     for (const r of readings) {
@@ -215,24 +217,79 @@
       seen.add(j);
       remaining=remaining.filter(row=>!!row.bits[j]===r.ok);
     }
-    function select(lo,hi) {
-      let next=null, worst=remaining.length;
+    const suspectList=options && options.suspect!==undefined ? options.suspect : [];
+    if (!Array.isArray(suspectList) || suspectList.length>ids.length) return invalid;
+    const suspectCols=[], suspectSeen=new Set();
+    for (const id of suspectList) {
+      if (typeof id!=='string') return invalid;
+      const j=ids.indexOf(id);
+      if (j<0 || seen.has(j) || suspectSeen.has(j)) return invalid;
+      suspectSeen.add(j);
+      suspectCols.push(j);
+    }
+    function selectOn(subset,lo,hi) {
+      if (subset.length<=1) return null;
+      let next=null, worst=subset.length;
       for (let j=lo;j<hi;j++) {
         if (seen.has(j)) continue;
         let yes=0;
-        for (const row of remaining) yes+=row.bits[j];
-        const no=remaining.length-yes, size=Math.max(yes,no);
+        for (const row of subset) yes+=row.bits[j];
+        const no=subset.length-yes, size=Math.max(yes,no);
         if (size<worst) {
           worst=size;
-          next={id:ids[j],yes,no,pinned:j<offset};
+          next={col:j,id:ids[j],yes,no,pinned:j<offset};
         }
       }
       return next;
     }
-    // Minimize the worst remaining count for this one step, preferring
-    // existing measurements. This does not claim a globally optimal tree.
-    const next=select(0,offset)||select(offset,ids.length);
-    return { status:'exact', matches:remaining.map(row=>row.id), next };
+    function pickNext(subset) {
+      return selectOn(subset,0,offset)||selectOn(subset,offset,ids.length);
+    }
+    if (!suspectCols.length) {
+      // Minimize the worst remaining count for this one step, preferring
+      // existing measurements. This does not claim a globally optimal tree.
+      const picked=pickNext(remaining);
+      const next=picked ? {id:picked.id,yes:picked.yes,no:picked.no,pinned:picked.pinned} : null;
+      return { status:'exact', matches:remaining.map(row=>row.id), next };
+    }
+    // Suspect/degraded nodes never hard-eliminate scenarios; they rank
+    // compatible scenarios by how many suspect nodes each fault explains,
+    // and focus next-probe bisection on the highest-explaining tier first.
+    const scored=remaining.map(row => {
+      let hits=0;
+      for (const j of suspectCols) if (!row.bits[j]) hits++;
+      return { row, hits };
+    });
+    let maxHits=0;
+    for (const s of scored) if (s.hits>maxHits) maxHits=s.hits;
+    const prioritized=scored.filter(s=>s.hits>0).sort((a,b)=>b.hits-a.hits);
+    const otherMatches=scored.filter(s=>s.hits===0).map(s=>s.row.id);
+    const topRows=maxHits>0 ? scored.filter(s=>s.hits===maxHits).map(s=>s.row) : [];
+    const prioRows=prioritized.map(s=>s.row);
+    let focusPick=null, focused=false;
+    if (topRows.length>=2) { focusPick=pickNext(topRows); focused=!!focusPick; }
+    if (!focusPick && prioRows.length>=2) { focusPick=pickNext(prioRows); focused=!!focusPick; }
+    const picked=focusPick || pickNext(remaining);
+    let next=null;
+    if (picked) {
+      let allYes=0;
+      for (const row of remaining) allYes+=row.bits[picked.col];
+      const allNo=remaining.length-allYes;
+      next={id:picked.id,yes:allYes,no:allNo,pinned:picked.pinned};
+      if (focused) {
+        next.focus=true;
+        next.focusYes=picked.yes;
+        next.focusNo=picked.no;
+      }
+    }
+    return {
+      status:'exact',
+      matches:remaining.map(row=>row.id),
+      suspect:suspectCols.map(j=>ids[j]),
+      prioritized:prioritized.map(s=>({id:s.row.id,explained:s.hits,total:suspectCols.length})),
+      otherMatches,
+      next
+    };
   }
 
   // Simulate the exact one-step minimax policy of match() starting from

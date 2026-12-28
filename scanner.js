@@ -1925,11 +1925,414 @@
     }, function () { throw ScanError('network', '请求没有发出去：可能离线，或该服务不允许浏览器跨域直连（CORS）。可以改用「复制提示词」手动走一遍。'); });
   }
 
+  /* ================= 部署 / CI 配置文件解析（Docker Compose & GitHub Actions） ================= */
+  function stripYamlComment(line) {
+    var sq = false, dq = false;
+    for (var i = 0; i < line.length; i++) {
+      var ch = line[i];
+      if (ch === "'" && !dq) { sq = !sq; continue; }
+      if (ch === '"' && !sq) {
+        if (i === 0 || line[i - 1] !== '\\') dq = !dq;
+        continue;
+      }
+      if (ch === '#' && !sq && !dq && (i === 0 || /\s/.test(line[i - 1]))) {
+        return line.slice(0, i);
+      }
+    }
+    return line;
+  }
+  function unquoteYaml(s) {
+    s = String(s || '').trim();
+    if (s.length >= 2 && ((s[0] === '"' && s[s.length - 1] === '"') || (s[0] === "'" && s[s.length - 1] === "'"))) {
+      return s.slice(1, -1).trim();
+    }
+    return s;
+  }
+  function parseYamlFlowList(raw) {
+    var inner = String(raw || '').trim();
+    if (inner[0] === '[') inner = inner.slice(1);
+    if (inner[inner.length - 1] === ']') inner = inner.slice(0, -1);
+    var out = [], cur = '', sq = false, dq = false;
+    for (var i = 0; i < inner.length; i++) {
+      var ch = inner[i];
+      if (ch === "'" && !dq) { sq = !sq; cur += ch; continue; }
+      if (ch === '"' && !sq && (i === 0 || inner[i - 1] !== '\\')) { dq = !dq; cur += ch; continue; }
+      if (ch === ',' && !sq && !dq) {
+        var v = unquoteYaml(cur); if (v) out.push(v); cur = ''; continue;
+      }
+      cur += ch;
+    }
+    var last = unquoteYaml(cur); if (last) out.push(last);
+    return out;
+  }
+  function parseYamlFlowMap(raw) {
+    var s = String(raw || '').trim();
+    if (s[0] !== '{' || s[s.length - 1] !== '}') return null;
+    var inner = s.slice(1, -1), entries = [], cur = '', depth = 0, sq = false, dq = false;
+    for (var i = 0; i < inner.length; i++) {
+      var ch = inner[i];
+      if (ch === "'" && !dq) { sq = !sq; cur += ch; continue; }
+      if (ch === '"' && !sq && (i === 0 || inner[i - 1] !== '\\')) { dq = !dq; cur += ch; continue; }
+      if (!sq && !dq) {
+        if (ch === '[' || ch === '{') depth++;
+        else if (ch === ']' || ch === '}') depth--;
+        else if (ch === ',' && depth === 0) { entries.push(cur); cur = ''; continue; }
+      }
+      cur += ch;
+    }
+    if (cur.trim()) entries.push(cur);
+    var out = Object.create(null);
+    entries.forEach(function (e) {
+      var m = e.match(/^\s*([^:#][^:]*?)\s*:\s*([\s\S]*)$/);
+      if (m) out[unquoteYaml(m[1])] = m[2].trim();
+    });
+    return out;
+  }
+  function yamlIndent(line) {
+    var i = 0, col = 0;
+    while (i < line.length && (line[i] === ' ' || line[i] === '\t')) { col += line[i] === '\t' ? 2 : 1; i++; }
+    return col;
+  }
+  function isYamlBlockScalar(val) {
+    return /^[|>][+-]?\d*[+-]?$/.test(String(val || '').trim());
+  }
+  function isYamlAnchorOnly(val) {
+    return /^&[\w.-]+$/.test(String(val || '').trim());
+  }
+  function isYamlAlias(val) {
+    return /^\*[\w.-]+$/.test(String(val || '').trim());
+  }
+  function looksLikeConfigYAML(text, filename) {
+    var s = String(text || '').replace(/^\uFEFF/, '');
+    if (!s.trim()) return null;
+    var fn = String(filename || '').replace(/\\/g, '/').toLowerCase();
+    var hasServices = /(?:^|\n)services\s*:\s*(?:#.*)?(?:\n|$)/.test(s);
+    var hasJobs = /(?:^|\n)jobs\s*:\s*(?:#.*)?(?:\n|$)/.test(s);
+    if (hasServices && (/(^|\/)(docker-)?compose[^/]*\.ya?ml$/.test(fn) || /(?:^|\n)[ \t]+[\w.-]+\s*:\s*(?:\{[^\n]*(?:image|build|depends_on|networks)|(?:#.*)?\n[ \t]+(?:image|build|depends_on|ports|volumes|command|environment|networks|links|restart)\s*:)/.test(s))) {
+      return 'docker-compose';
+    }
+    if (hasJobs && (/(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(fn) || /(?:^|\n)(?:on|["']on["']|name)\s*:/.test(s) || /(?:^|\n)[ \t]+[\w.-]+\s*:\s*(?:\{[^\n]*(?:runs-on|uses|steps|needs)|(?:#.*)?\n[ \t]+(?:runs-on|uses|steps|needs)\s*:)/.test(s))) {
+      return 'github-actions';
+    }
+    if (hasServices && /\.ya?ml$/.test(fn)) return 'docker-compose';
+    if (hasJobs && /\.ya?ml$/.test(fn)) return 'github-actions';
+    return null;
+  }
+  function parseConfigYAML(text, filename) {
+    var rawText = String(text || '').replace(/^\uFEFF/, '').replace(/\r/g, '');
+    var kind = looksLikeConfigYAML(rawText, filename);
+    if (!kind) return null;
+    var rawLines = rawText.split('\n');
+    // 预处理：跳过空行、注释行与多行块标量（| / >），保留实际缩进
+    var lines = [], skipBlockIndent = -1;
+    for (var li = 0; li < rawLines.length; li++) {
+      var rline = rawLines[li];
+      if (!rline.trim() || /^\s*#/.test(rline)) continue;
+      var ind = yamlIndent(rline);
+      if (skipBlockIndent >= 0) {
+        if (ind > skipBlockIndent) continue;
+        skipBlockIndent = -1;
+      }
+      var cleaned = stripYamlComment(rline).replace(/\s+$/, '');
+      if (!cleaned.trim()) continue;
+      var trimmed = cleaned.trim();
+      var kvCheck = trimmed.match(/^([^:#][^:]*?)\s*:\s*(.*)$/);
+      if (kvCheck && isYamlBlockScalar(kvCheck[2])) {
+        skipBlockIndent = ind;
+      }
+      lines.push({ indent: ind, text: trimmed });
+    }
+
+    var nodes = [], map = Object.create(null);
+    function ensureNode(id) {
+      if (!map[id]) {
+        map[id] = { id: id, label: id, gate: 'and', deps: [], target: false, risk: '', group: '', note: '', overrides: [], virtual: false, via: null };
+        nodes.push(map[id]);
+      }
+      return map[id];
+    }
+    function addDep(fromId, depId) {
+      depId = unquoteYaml(depId);
+      if (!fromId || !depId || fromId === depId || depId === '<<' || isYamlAlias(depId) || isYamlAnchorOnly(depId)) return;
+      ensureNode(depId);
+      var nd = ensureNode(fromId);
+      if (nd.deps.indexOf(depId) < 0) nd.deps.push(depId);
+    }
+    function readFlowList(startIdx, firstVal) {
+      var buf = firstVal, idx = startIdx;
+      while (buf.indexOf(']') < 0 && idx + 1 < lines.length) {
+        idx++;
+        buf += ' ' + lines[idx].text;
+      }
+      return { items: parseYamlFlowList(buf), endIdx: idx };
+    }
+    function readFlowMap(startIdx, firstVal) {
+      var buf = firstVal, idx = startIdx;
+      function balance(s) {
+        var d = 0, sq = false, dq = false;
+        for (var k = 0; k < s.length; k++) {
+          var c = s[k];
+          if (c === "'" && !dq) sq = !sq;
+          else if (c === '"' && !sq && (k === 0 || s[k - 1] !== '\\')) dq = !dq;
+          else if (!sq && !dq) { if (c === '{') d++; else if (c === '}') d--; }
+        }
+        return d;
+      }
+      while (balance(buf) > 0 && idx + 1 < lines.length) {
+        idx++;
+        buf += ' ' + lines[idx].text;
+      }
+      return { map: parseYamlFlowMap(buf), endIdx: idx };
+    }
+
+    function isSeqOrChild(nextLine, parentIndent) {
+      return !!nextLine && (nextLine.indent > parentIndent || (nextLine.indent === parentIndent && nextLine.text.indexOf('- ') === 0));
+    }
+
+    var title = '';
+    if (kind === 'docker-compose') {
+      var svcNets = Object.create(null), netCounts = Object.create(null);
+      var addSvcNet = function (svc, net) {
+        net = unquoteYaml(net);
+        if (!net || net === '<<' || isYamlAlias(net) || isYamlAnchorOnly(net)) return;
+        svcNets[svc] = svcNets[svc] || [];
+        if (svcNets[svc].indexOf(net) < 0) {
+          svcNets[svc].push(net);
+          netCounts[net] = (netCounts[net] || 0) + 1;
+        }
+      };
+      var inServices = false, svcIndent = -1, curSvc = '', propIndent = -1;
+      for (var i = 0; i < lines.length; i++) {
+        var L = lines[i], ind = L.indent, txt = L.text;
+        if (ind === 0) {
+          var topM = txt.match(/^([^:#][^:]*?)\s*:\s*(.*)$/);
+          if (topM && unquoteYaml(topM[1]) === 'name' && topM[2]) title = unquoteYaml(topM[2]);
+          inServices = !!(topM && unquoteYaml(topM[1]) === 'services');
+          svcIndent = -1; curSvc = ''; propIndent = -1;
+          continue;
+        }
+        if (!inServices) continue;
+        if (svcIndent < 0) svcIndent = ind;
+        if (ind === svcIndent) {
+          var sm = txt.match(/^([^:#\-][^:]*?)\s*:\s*(.*)$/);
+          if (!sm) { curSvc = ''; continue; }
+          var sname = unquoteYaml(sm[1]);
+          if (!sname || sname === '<<' || sname.indexOf('x-') === 0) { curSvc = ''; continue; }
+          curSvc = sname; propIndent = -1;
+          ensureNode(curSvc);
+          svcNets[curSvc] = svcNets[curSvc] || [];
+          var inlineSvc = sm[2] && sm[2].trim()[0] === '{' ? parseYamlFlowMap(sm[2].trim()) : null;
+          if (inlineSvc) {
+            ['depends_on', 'links', 'volumes_from'].forEach(function (dk) {
+              var dv = inlineSvc[dk]; if (!dv) return;
+              var stripA = function (x) { x = unquoteYaml(x); return (dk !== 'depends_on' && x.indexOf(':') > 0) ? x.split(':')[0].trim() : x; };
+              if (dv[0] === '[') parseYamlFlowList(dv).forEach(function (x) { addDep(curSvc, stripA(x)); });
+              else if (dv[0] === '{') { var dm2 = parseYamlFlowMap(dv); if (dm2) Object.keys(dm2).forEach(function (k) { addDep(curSvc, k); }); }
+              else addDep(curSvc, stripA(dv));
+            });
+            if (inlineSvc.network_mode) {
+              var nm2 = unquoteYaml(inlineSvc.network_mode).match(/^service:(.+)$/);
+              if (nm2) addDep(curSvc, nm2[1].trim());
+            }
+            if (inlineSvc.networks) {
+              var nv = inlineSvc.networks;
+              if (nv[0] === '[') parseYamlFlowList(nv).forEach(function (x) { addSvcNet(curSvc, x); });
+              else if (nv[0] === '{') { var nm3 = parseYamlFlowMap(nv); if (nm3) Object.keys(nm3).forEach(function (k) { addSvcNet(curSvc, k); }); }
+              else addSvcNet(curSvc, nv);
+            }
+          }
+          continue;
+        }
+        if (!curSvc || ind < svcIndent) continue;
+        if (propIndent < 0) propIndent = ind;
+        if (ind !== propIndent) continue;
+        var pm = txt.match(/^([^:#\-][^:]*?)\s*:\s*(.*)$/);
+        if (!pm) continue;
+        var pkey = unquoteYaml(pm[1]), pval = pm[2].trim();
+        if (pkey === 'depends_on' || pkey === 'links' || pkey === 'volumes_from') {
+          var stripAlias = function (rawItem) {
+            var clean = unquoteYaml(rawItem);
+            if ((pkey === 'links' || pkey === 'volumes_from') && clean.indexOf(':') > 0) clean = clean.split(':')[0].trim();
+            return clean;
+          };
+          if (pval && pval[0] === '[') {
+            var fl = readFlowList(i, pval); i = fl.endIdx;
+            fl.items.forEach(function (item) { addDep(curSvc, stripAlias(item)); });
+          } else if (pval && pval[0] === '{') {
+            var fm = readFlowMap(i, pval); i = fm.endIdx;
+            if (fm.map) Object.keys(fm.map).forEach(function (depK) {
+              addDep(curSvc, stripAlias(depK));
+              if (pkey === 'depends_on' && fm.map[depK] && fm.map[depK][0] === '{') {
+                var subM = parseYamlFlowMap(fm.map[depK]);
+                if (subM && subM.condition) {
+                  var ndF = ensureNode(curSvc), tagF = depK + ' (' + unquoteYaml(subM.condition) + ')';
+                  ndF.note = ndF.note ? (ndF.note.indexOf(tagF) < 0 ? ndF.note + ', ' + tagF : ndF.note) : 'depends_on: ' + tagF;
+                }
+              }
+            });
+          } else if (pval && !isYamlBlockScalar(pval) && !isYamlAnchorOnly(pval)) {
+            addDep(curSvc, stripAlias(pval));
+          } else {
+            var childIndent = -1, curDep = '';
+            while (isSeqOrChild(lines[i + 1], propIndent)) {
+              i++;
+              var cL = lines[i];
+              if (childIndent < 0) childIndent = cL.indent;
+              if (cL.text.indexOf('- ') === 0) {
+                addDep(curSvc, stripAlias(cL.text.slice(2)));
+              } else if (cL.indent === childIndent) {
+                var dm = cL.text.match(/^([^:#\-][^:]*?)\s*:\s*(.*)$/);
+                if (dm) {
+                  curDep = unquoteYaml(dm[1]);
+                  if (curDep && curDep !== '<<') addDep(curSvc, curDep);
+                }
+              } else if (pkey === 'depends_on' && curDep) {
+                var cm = cL.text.match(/^condition\s*:\s*(.+)$/);
+                if (cm) {
+                  var cond = unquoteYaml(cm[1]), nd = ensureNode(curSvc);
+                  var tag = curDep + ' (' + cond + ')';
+                  nd.note = nd.note ? (nd.note.indexOf(tag) < 0 ? nd.note + ', ' + tag : nd.note) : 'depends_on: ' + tag;
+                }
+              }
+            }
+          }
+        } else if (pkey === 'network_mode') {
+          var nm = unquoteYaml(pval).match(/^service:(.+)$/);
+          if (nm) addDep(curSvc, nm[1].trim());
+        } else if (pkey === 'networks') {
+          if (pval && pval[0] === '[') {
+            var nfl = readFlowList(i, pval); i = nfl.endIdx;
+            nfl.items.forEach(function (x) { addSvcNet(curSvc, x); });
+          } else if (pval && pval[0] === '{') {
+            var nfm = readFlowMap(i, pval); i = nfm.endIdx;
+            if (nfm.map) Object.keys(nfm.map).forEach(function (k) { addSvcNet(curSvc, k); });
+          } else if (pval && !isYamlBlockScalar(pval) && !isYamlAnchorOnly(pval)) {
+            addSvcNet(curSvc, pval);
+          } else {
+            var nIndent = -1;
+            while (isSeqOrChild(lines[i + 1], propIndent)) {
+              i++;
+              var nL = lines[i];
+              if (nIndent < 0) nIndent = nL.indent;
+              if (nL.text.indexOf('- ') === 0) addSvcNet(curSvc, nL.text.slice(2));
+              else if (nL.indent === nIndent) {
+                var nkm = nL.text.match(/^([^:#\-][^:]*?)\s*:\s*(.*)$/);
+                if (nkm) addSvcNet(curSvc, nkm[1]);
+              }
+            }
+          }
+        }
+      }
+      // 优先把多个服务共用的网络标为 group（支持同组共因冲击模拟）
+      nodes.forEach(function (nd) {
+        var nets = svcNets[nd.id] || [];
+        var shared = nets.filter(function (x) { return netCounts[x] >= 2; });
+        var pick = shared.length ? shared[0] : (nets.length && nets[0] !== 'default' ? nets[0] : '');
+        if (pick) nd.group = 'net:' + pick;
+      });
+    } else if (kind === 'github-actions') {
+      var inJobs = false, jobIndent = -1, curJob = '', jPropIndent = -1;
+      for (var j = 0; j < lines.length; j++) {
+        var J = lines[j], jInd = J.indent, jTxt = J.text;
+        if (jInd === 0) {
+          var jtM = jTxt.match(/^([^:#][^:]*?)\s*:\s*(.*)$/);
+          if (jtM && unquoteYaml(jtM[1]) === 'name' && jtM[2]) title = unquoteYaml(jtM[2]);
+          inJobs = !!(jtM && unquoteYaml(jtM[1]) === 'jobs');
+          jobIndent = -1; curJob = ''; jPropIndent = -1;
+          continue;
+        }
+        if (!inJobs) continue;
+        if (jobIndent < 0) jobIndent = jInd;
+        if (jInd === jobIndent) {
+          var jm = jTxt.match(/^([^:#\-][^:]*?)\s*:\s*(.*)$/);
+          if (!jm) { curJob = ''; continue; }
+          var jid = unquoteYaml(jm[1]);
+          if (!jid || jid === '<<') { curJob = ''; continue; }
+          curJob = jid; jPropIndent = -1;
+          ensureNode(curJob);
+          var inlineJob = jm[2] && jm[2].trim()[0] === '{' ? parseYamlFlowMap(jm[2].trim()) : null;
+          if (inlineJob) {
+            if (inlineJob.name) {
+              var cn2 = unquoteYaml(inlineJob.name);
+              if (cn2 && cn2.indexOf('${{') < 0) ensureNode(curJob).label = cn2;
+            }
+            if (inlineJob.needs) {
+              var jn2 = inlineJob.needs;
+              if (jn2[0] === '[') parseYamlFlowList(jn2).forEach(function (dep) { addDep(curJob, dep); });
+              else addDep(curJob, unquoteYaml(jn2));
+            }
+            if (inlineJob['runs-on']) {
+              var rn2 = inlineJob['runs-on'];
+              var rr2 = rn2[0] === '[' ? parseYamlFlowList(rn2).join('/') : unquoteYaml(rn2);
+              if (rr2 && rr2.indexOf('${{') < 0) ensureNode(curJob).group = rr2;
+            }
+            if (inlineJob['if'] && /\b(always|failure)\s*\(/.test(inlineJob['if'])) {
+              ensureNode(curJob).note = 'if: ' + unquoteYaml(inlineJob['if']).slice(0, 80);
+            }
+          }
+          continue;
+        }
+        if (!curJob || jInd < jobIndent) continue;
+        if (jPropIndent < 0) jPropIndent = jInd;
+        if (jInd !== jPropIndent) continue;
+        var jpm = jTxt.match(/^([^:#\-][^:]*?)\s*:\s*(.*)$/);
+        if (!jpm) continue;
+        var jpKey = unquoteYaml(jpm[1]), jpVal = jpm[2].trim();
+        if (jpKey === 'name' && jpVal && !isYamlBlockScalar(jpVal) && !isYamlAnchorOnly(jpVal)) {
+          var cleanName = unquoteYaml(jpVal);
+          if (cleanName && cleanName.indexOf('${{') < 0) ensureNode(curJob).label = cleanName;
+        } else if (jpKey === 'needs') {
+          if (jpVal && jpVal[0] === '[') {
+            var jfl = readFlowList(j, jpVal); j = jfl.endIdx;
+            jfl.items.forEach(function (dep) { addDep(curJob, dep); });
+          } else if (jpVal && !isYamlBlockScalar(jpVal) && !isYamlAnchorOnly(jpVal)) {
+            addDep(curJob, unquoteYaml(jpVal));
+          } else {
+            while (isSeqOrChild(lines[j + 1], jPropIndent)) {
+              j++;
+              var jl = lines[j];
+              if (jl.text.indexOf('- ') === 0) addDep(curJob, unquoteYaml(jl.text.slice(2)));
+            }
+          }
+        } else if (jpKey === 'runs-on') {
+          var runner = '';
+          if (jpVal && jpVal[0] === '[') {
+            var rfl = readFlowList(j, jpVal); j = rfl.endIdx;
+            runner = rfl.items.join('/');
+          } else if (jpVal && !isYamlBlockScalar(jpVal) && !isYamlAnchorOnly(jpVal)) {
+            runner = unquoteYaml(jpVal);
+          } else {
+            var rItems = [];
+            while (isSeqOrChild(lines[j + 1], jPropIndent)) {
+              j++;
+              if (lines[j].text.indexOf('- ') === 0) rItems.push(unquoteYaml(lines[j].text.slice(2)));
+            }
+            runner = rItems.join('/');
+          }
+          if (runner && runner.indexOf('${{') < 0 && !isYamlAlias(runner)) ensureNode(curJob).group = runner;
+        } else if (jpKey === 'if' && jpVal && /\b(always|failure)\s*\(/.test(jpVal)) {
+          ensureNode(curJob).note = 'if: ' + unquoteYaml(jpVal).slice(0, 80);
+        }
+      }
+    }
+
+    if (!nodes.length) return null;
+    var edges = nodes.reduce(function (s, nd) { return s + nd.deps.length; }, 0);
+    var baseName = String(filename || '').replace(/\\/g, '/').split('/').pop().replace(/\.ya?ml$/i, '');
+    return {
+      kind: kind,
+      title: title || baseName || (kind === 'docker-compose' ? 'Docker Compose' : 'GitHub Actions'),
+      graph: { nodes: nodes, domain: 'workflow' },
+      stats: { kind: kind, nodes: nodes.length, edges: edges }
+    };
+  }
+
   var API = {
     parseDSL: parseDSL, toDSL: toDSL, buildCodeGraph: buildCodeGraph, scanLocal: scanLocal, entriesFromDrop: entriesFromDrop,
     parseRepo: parseRepo, scanGitHub: scanGitHub, PROMPT: PROMPT, cleanAIOutput: cleanAIOutput,
     byokLoad: byokLoad, byokSave: byokSave, byokClear: byokClear, byokExtract: byokExtract, langOf: langOf, wanted: wanted, isTestFile: isTestFile, isManifest: isManifest,
-    listDirs: listDirs, scopeDir: scopeDir, applyTargetScope: applyTargetScope
+    listDirs: listDirs, scopeDir: scopeDir, applyTargetScope: applyTargetScope,
+    looksLikeConfigYAML: looksLikeConfigYAML, parseConfigYAML: parseConfigYAML
   };
   root.LAScanner = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;

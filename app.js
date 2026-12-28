@@ -686,14 +686,42 @@
     $('dslStatus').textContent = (errors.length ? '有 ' + errors.length + ' 处写法问题（其余行已照常生效）' : '✓ 已解析 ' + n + ' 个节点，图谱实时更新') +
       (px ? ' · ⚠ 覆盖关系自相矛盾：「' + px.slice(0, 3).join('」「') + '」一复活就会救活它的覆盖者，已按「保持休眠」处理' : '');
   }
+  function loadConfigYAML(text, filename) {
+    var parsed = SC.parseConfigYAML(text, filename);
+    if (!parsed || !parsed.graph.nodes.length) return false;
+    var kindLabel = parsed.kind === 'docker-compose' ? 'Docker Compose' : 'GitHub Actions';
+    var dsl = SC.toDSL(parsed.graph, parsed.title + ' (' + kindLabel + ')');
+    clearTimeout(dslT); clearUndo();
+    $('dsl').value = dsl;
+    updateGutter([]);
+    $('dslErrors').innerHTML = '';
+    S.scanNote = '';
+    setGraph(parsed.graph, { name: parsed.title.slice(0, 40), syncDsl: false, domain: 'workflow' });
+    setChannel('dsl');
+    dslStatus([], parsed.graph.nodes.length);
+    fit(true);
+    toast('已从 ' + kindLabel + ' 自动提取 ' + parsed.stats.nodes + ' 个节点、' + parsed.stats.edges + ' 条依赖', 'ok');
+    SFX.chime();
+    return true;
+  }
   function onDslInput(domain) {
-    var r = SC.parseDSL($('dsl').value);
+    var raw = $('dsl').value;
+    var r = SC.parseDSL(raw);
     updateGutter(r.errors);
     $('dslErrors').innerHTML = r.errors.slice(0, 8).map(function (e) { return '<li><button data-line="' + e.line + '">第 ' + e.line + ' 行</button>' + esc(e.msg) + '</li>'; }).join('') + (r.errors.length > 8 ? '<li>… 另有 ' + (r.errors.length - 8) + ' 处</li>' : '');
-    var title = dslTitle($('dsl').value, '自定义逻辑体系');
+    var title = dslTitle(raw, '自定义逻辑体系');
     S.scanNote = '';
     setGraph(r.graph, { name: title.slice(0, 40), syncDsl: false, keepPulled: true, domain: typeof domain === 'string' ? domain : undefined });
     dslStatus(r.errors, r.graph.nodes.length);
+    if (!/<-|←|<—|⇐|~>/.test(raw) && SC.looksLikeConfigYAML && SC.looksLikeConfigYAML(raw)) {
+      var yp = SC.parseConfigYAML(raw);
+      if (yp && yp.graph.nodes.length) {
+        var kl = yp.kind === 'docker-compose' ? 'Docker Compose' : 'GitHub Actions';
+        $('dslStatus').className = 'dsl-status ok';
+        $('dslStatus').innerHTML = '检测到 <b>' + kl + '</b> 配置（' + yp.stats.nodes + ' 个节点、' + yp.stats.edges + ' 条依赖） <button type="button" class="btn xs primary" id="convertYamlBtn">一键转为依赖图</button>';
+        $('convertYamlBtn').onclick = function () { loadConfigYAML(raw); };
+      }
+    }
   }
   $('dsl').addEventListener('input', function () { clearTimeout(dslT); updateGutter(lastErrors); dslT = setTimeout(function () { onDslInput(); }, 220); });
   $('dsl').addEventListener('scroll', function () { $('dslGutter').scrollTop = $('dsl').scrollTop; });
@@ -711,6 +739,16 @@
   function fillTemplate(text, domain, msg) { clearTimeout(dslT); clearUndo(); $('dsl').value = text; onDslInput(domain); fit(true); SFX.tick(); toast(msg, 'ok'); }
   $('dslExample').onclick = function () { fillTemplate(DSL_EXAMPLE, 'logic', '已填入辩论立论示例 · 手术库：证明·法律·设定'); };
   $('tplWorkflow').onclick = function () { fillTemplate(WF_EXAMPLE, 'workflow', '已填入协作流程示例 · 手术库：协作·工作流'); };
+  if ($('yamlImport')) $('yamlImport').addEventListener('change', function (e) {
+    var f = e.target.files[0]; if (!f) return;
+    var rd = new FileReader();
+    rd.onload = function () {
+      if (!loadConfigYAML(String(rd.result || ''), f.name)) {
+        toast('未识别为 Docker Compose（services:）或 GitHub Actions（jobs:）配置', 'bad');
+      }
+    };
+    rd.readAsText(f); e.target.value = '';
+  });
   $('promptPreview').textContent = SC.PROMPT;
   function copyText(text, okMsg) {
     function fallback() { var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); var ok = false; try { ok = document.execCommand('copy'); } catch (e) { /* ignore */ } document.body.removeChild(ta); toast(ok ? okMsg : '复制失败：请展开预览后手动选择复制', ok ? 'ok' : 'bad'); }
@@ -777,6 +815,17 @@
   });
   function runLocal(list) {
     if (!list.length) { scanReport('没有读到文件。', 'bad'); return; }
+    if (list.length === 1 && /\.ya?ml$/i.test(list[0].path) && list[0].file) {
+      var rdY = new FileReader();
+      rdY.onload = function () {
+        $('scanProgress').hidden = true;
+        if (!loadConfigYAML(String(rdY.result || ''), list[0].path)) {
+          scanReport('未识别为 Docker Compose（services:）或 GitHub Actions（jobs:）配置。', 'bad');
+        }
+      };
+      rdY.readAsText(list[0].file);
+      return;
+    }
     var rootName = (list[0].path.split('/')[0] || '本地目录');
     progress(0, 1, '正在本地读取…');
     SC.scanLocal(list, function (d, t) { progress(d, t, '本地读取 ' + d + ' / ' + t); }).then(function (r) {
@@ -1710,9 +1759,11 @@
           if (!j || !Array.isArray(j.nodes) || !j.nodes.length) throw new Error('JSON 里没有 nodes 数组');
           S.scanNote = ''; clearUndo(); setGraph({ nodes: j.nodes }, { name: typeof j.name === 'string' && j.name ? j.name : name, domain: E.cleanDomain(j.domain) || 'logic' }); setChannel('dsl'); toast('已导入 JSON：' + S.c.N + ' 个节点', 'ok'); SFX.chime();
         } catch (err) { toast('导入失败：' + err.message, 'bad'); }
+      } else if ((/\.ya?ml$/i.test(f.name) || SC.looksLikeConfigYAML(text, f.name)) && loadConfigYAML(text, f.name)) {
+        // 已作为 Docker Compose / GitHub Actions 导入
       } else {
         var r = SC.parseDSL(SC.cleanAIOutput(text));
-        if (!r.graph.nodes.length) { toast('导入失败：文件里没有可解析的 DSL', 'bad'); }
+        if (!r.graph.nodes.length) { toast('导入失败：文件里没有可解析的 DSL 或 Compose / Actions 配置', 'bad'); }
         else { clearUndo(); $('dsl').value = SC.cleanAIOutput(text); setChannel('dsl'); onDslInput(); fit(true); toast('已导入 DSL：' + r.graph.nodes.length + ' 个节点' + (r.errors.length ? '，' + r.errors.length + ' 行有问题' : ''), r.errors.length ? 'warn' : 'ok'); SFX.chime(); }
       }
     };

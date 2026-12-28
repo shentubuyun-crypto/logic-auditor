@@ -193,26 +193,56 @@
       $('tr-live').dataset.valid = valid ? 'yes' : 'no';
       host.querySelector('[data-tr="use"]').disabled = !valid;
     }
+    function splitReadings() {
+      const hard = [], suspect = [];
+      for (const [id, v] of state.readings) {
+        if (v === 'suspect') suspect.push(id);
+        else if (typeof v === 'boolean') hard.push({ id, ok: v });
+      }
+      return { hard, suspect };
+    }
     function fields() {
       const ids = state.a.targets.concat(state.a.pinned);
       $('tr-inputs').innerHTML = ids.length ? '<div class="tr-scroll">' + ids.map((id, i) =>
         '<label class="tr-reading"><span>' + esc(name(id)) + '</span><select data-reading="' + i + '">' +
-        [[undefined, L('未知', 'Unknown')], [true, L('可用', 'Up')], [false, L('不可用', 'Down')]].map((o, j) =>
+        [[undefined, L('未知', 'Unknown')], [true, L('可用', 'Up')], [false, L('不可用', 'Down')], ['suspect', L('疑似（慢/异常）', 'Suspect (slow)')]].map((o, j) =>
           '<option value="' + j + '"' + (state.readings.get(id) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') +
         '</select></label>').join('') + '</div>' : '';
       match();
     }
     function match() {
-      const a = state.a;
-      const r = obs.match(c, a, Array.from(state.readings, ([id, ok]) => ({ id, ok })));
+      const a = state.a, sp = splitReadings();
+      const r = obs.match(c, a, sp.hard, sp.suspect.length ? { suspect: sp.suspect } : undefined);
       if (r.status !== 'exact') { $('tr-match').innerHTML = problem(r.reason); return; }
       const m = r.matches, p = r.next;
-      let html = m.length ? '<b>' + (m.length === 1 ? L('只符合一种情形', 'One possible scenario') : L('仍可能的情形', 'Possible scenarios') + ' · ' + m.length) + '</b><p>' + idsLine(m, 6) + '</p>' +
-        (m.length > 6 ? details('tr-possible', L('查看全部情形', 'All possibilities'), '<div class="tr-scroll">' + idsLine(m, m.length) + '</div>') : '') :
-        note(L('没有相符情形。请检查读数、并发故障和图中遗漏的依赖。', 'No match. Check readings, concurrent faults and missing dependencies.'), true);
+      let html = '';
+      if (!m.length) {
+        html = note(L('没有相符情形。请检查读数、并发故障和图中遗漏的依赖；拿不准的慢节点请改选「疑似」。', 'No match. Check readings, concurrent faults, and missing dependencies; mark slow/uncertain nodes as Suspect.'), true);
+      } else if (r.suspect && r.suspect.length) {
+        const pr = r.prioritized || [], ot = r.otherMatches || [];
+        if (pr.length) {
+          const fmt = x => esc(name(x.id)) + (x.total > 1 ? ' (' + x.explained + '/' + x.total + ')' : '');
+          html += '<b>' + L('优先排查（能解释疑似点）', 'Priority suspects') + ' · ' + pr.length + '</b><p>' +
+            pr.slice(0, 6).map(fmt).join(L('、', ', ')) + (pr.length > 6 ? ' … (+' + (pr.length - 6) + ')' : '') + '</p>' +
+            (pr.length > 6 ? details('tr-prio-all', L('查看全部优先嫌疑', 'All priority suspects'), '<div class="tr-scroll">' + pr.map(fmt).join(L('、', ', ')) + '</div>') : '');
+        } else {
+          html += note(L('当前硬约束下，没有单一故障会波及所标疑似节点；已保留全部相容情形供核对。', 'No single compatible fault impacts the marked suspect node(s); all compatible scenarios are kept below.'), true);
+        }
+        html += note(L('「疑似」不做硬排除，避免因半死不活/超时误杀真凶。', 'Suspect nodes never hard-eliminate candidates, avoiding false negatives on slow/degraded states.'));
+        if (ot.length) {
+          html += details('tr-other-matches', L('其余相容情形（未波及疑似点）', 'Other compatible scenarios') + ' · ' + ot.length,
+            '<div class="tr-scroll">' + idsLine(ot, ot.length) + '</div>');
+        }
+      } else {
+        html = '<b>' + (m.length === 1 ? L('只符合一种情形', 'One possible scenario') : L('仍可能的情形', 'Possible scenarios') + ' · ' + m.length) + '</b><p>' + idsLine(m, 6) + '</p>' +
+          (m.length > 6 ? details('tr-possible', L('查看全部情形', 'All possibilities'), '<div class="tr-scroll">' + idsLine(m, m.length) + '</div>') : '');
+      }
       if (p) {
         html += '<div class="tr-next">' + L('建议下一步查 ', 'Check next: ') + '<b>' + esc(name(p.id)) + '</b><br>' +
-          L('可用时剩 ' + p.yes + ' 种，不可用时剩 ' + p.no + ' 种。', p.yes + ' if up, ' + p.no + ' if down.') +
+          (p.focus
+            ? L('在最高嫌疑层中：可用剩 ' + p.focusYes + ' 种，不可用剩 ' + p.focusNo + ' 种（全部相容 ' + p.yes + '/' + p.no + '）。',
+              'Among top-tier suspects: ' + p.focusYes + ' if up, ' + p.focusNo + ' if down (overall ' + p.yes + '/' + p.no + ').')
+            : L('可用时剩 ' + p.yes + ' 种，不可用时剩 ' + p.no + ' 种。', p.yes + ' if up, ' + p.no + ' if down.')) +
           btn(p.pinned ? 'focus' : 'extra', p.pinned ? L('填读数', 'Enter') : L('加入并查', 'Add sensor'),
             p.pinned ? a.targets.concat(a.pinned).indexOf(p.id) : a.candidates.indexOf(p.id)) + '</div>';
       } else if (m.length > 1) html += note(L('这些情形在所有可见点上都同答，需要额外类型的证据。', 'All permitted signals agree. Further evidence is needed.'), true);
@@ -264,8 +294,7 @@
       if (item) { item.focus(); item.scrollIntoView({ block: 'nearest' }); }
     }
     function save() {
-      const a = state.a;
-      const readings = Array.from(state.readings, ([id, ok]) => ({ id, ok }));
+      const a = state.a, sp = splitReadings();
       const bp = currentBudget(a);
       const report = {
         type: 'single-fault-observation',
@@ -274,8 +303,9 @@
         partial: scope.partial,
         result: a,
         budgetPlan: bp || undefined,
-        readings: readings,
-        match: obs.match(c, a, readings)
+        readings: sp.hard,
+        suspect: sp.suspect.length ? sp.suspect : undefined,
+        match: obs.match(c, a, sp.hard, sp.suspect.length ? { suspect: sp.suspect } : undefined)
       };
       api.save('observe', report);
     }
@@ -289,7 +319,9 @@
         if (active) active.focus({ preventScroll: true });
       } else if (el.hasAttribute('data-reading')) {
         const id = state.a.targets.concat(state.a.pinned)[+el.dataset.reading];
-        if (el.value === '0') state.readings.delete(id); else state.readings.set(id, el.value === '1');
+        if (el.value === '0') state.readings.delete(id);
+        else if (el.value === '3') state.readings.set(id, 'suspect');
+        else state.readings.set(id, el.value === '1');
         match();
       }
     });

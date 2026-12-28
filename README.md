@@ -107,33 +107,27 @@ printf '发布 <- 主站, 镜像 [or] [target]\n' | node agent-cli.js observe - 
 
 ## 近期更新摘要
 
-> 完整引擎算法细节、v1.2–v1.10.1 历史记录与兼容性契约已归档至 [CHANGELOG.md](./CHANGELOG.md)。
+> 完整引擎算法细节、v1.2–v1.11.0 历史记录与兼容性契约已归档至 [CHANGELOG.md](./CHANGELOG.md)。
+
+### v1.11.0 更新（真实部署/CI 配置自动抽图与「疑似」排障）
+- **Docker Compose & GitHub Actions 自动解析**：直接导入或粘贴 `docker-compose.yml` / `.github/workflows/*.yml`（网页、CLI `dsl`/`observe`/`diff` 与 MCP 全支持），自动提取 `depends_on` / `links` / `needs` 与网络/Runner 分组，告别易过期的手工图。
+- **「疑似（慢/异常）」软聚焦排障**：在 `可用 / 不可用` 之外新增第 4 档「疑似」（CLI `--suspect` / MCP `suspect`），不做武断硬排除，优先把能解释慢/超时节点的嫌疑排到前面并聚焦二分。
 
 ### v1.10–v1.10.1 更新（单点故障溯源、逐步排查与预算探针）
-- **「溯源（Trace）」面板与 `observe.js`**（最适合协作流程、服务/CI 流水线与电路）：
-  - **逐步排查优先**：直接给出出故障时按提示逐步核对的最多次数与平均次数（如发版流程最多 4 次 / 平均 2.7 次），并支持填入已知可用/不可用状态逐步反查；
-  - **预算有限只装 k 个**：支持一键查看「只装 1 / 2 / 3 个常驻监控点」的最划算方案与最大混淆组缩减幅度；
-  - **平时一次装齐固定监控**：基于传感器布置最小命中集（Frisk & Krysander）给出已证最少数量或上下界，并在手术预览中并排对比最低保留率 `W(1)` 与定位能力。
-- **CLI & MCP 扩展**：新增 `node agent-cli.js observe`（支持 `--top-k` 预算推荐）与只读 MCP 工具 `observe_dependencies`，保留原有认证口径不变。
+- **「溯源（Trace）」面板与 `observe.js`**（最适合协作流程、服务/CI 流水线与电路）：逐步排查置顶（如发版流程最多 4 次 / 平均 2.7 次）、支持「预算有限只装 1/2/3 个」最优探针、平时一次装齐固定监控（基于传感器布置最小命中集，Frisk & Krysander）及手术预览定位对比；同步新增 `agent-cli.js observe` 与只读 MCP 工具 `observe_dependencies`。
 
 ### v1.9–v1.9.1 更新（Python 扫描、流程/论证剪循环与多条缩环搬家）
-- **Python 静态扫描对齐 `ast`**：先剥离三引号字符串与注释，默认忽略 `if TYPE_CHECKING:`（含 `typing.TYPE_CHECKING` / `t.TYPE_CHECKING`）块内导入；绝对导入只从最外层包目录起算，不与标准库 `json` / `typing` / `http` 误撞；修复 `from . import X` 回退本包 `__init__.py`，并支持包外脚本同目录导入（实测 `requests` / `flask` / `httpie` 主包内边集与 Python `ast` 一致）。
-- **代码场景「还有这些搬家能让循环变小」**：保留 Top 3 排序规则不变，另单列其余能缩环的符号搬家（最多补列 5 条），按所在循环写明「消掉 N 个文件的循环 / 把 N 个文件的循环缩到 M 个」，并在单一图副本上合并重算全部缩环搬家一起做的总效果。
-- **流程与论证的「剪循环」改进**：标签改为「结构上无损，请先确认这条依赖能去掉」，同步移除报告结论中的「建议优先处理」；同一循环的多种剪法并列展示且逐条标出状态（结构上无损 / 权衡方案 / 尚未获证），不默认推荐第一种；论证场景优先建议「给这条理由另找独立证据」，不再建议删掉理由；CLI 输出同步折叠同环重复剪法。
+- **Python 静态扫描对齐 `ast`**：剥离三引号与注释，忽略 `if TYPE_CHECKING:`，绝对导入从最外层包起算，修复 `from . import X` 与包外脚本导入（实测 `requests` / `flask` / `httpie` 主包内边集与 Python `ast` 一致）。
+- **缩环搬家专区与非代码剪循环收口**：单列全部能缩环的符号搬家并合并重算；流程与论证剪循环改标「结构上无损，请先确认这条依赖能去掉」，并列展示同环多种剪法，论证场景优先建议另找独立证据。
 
-### v1.7–v1.8.1 更新（代码扫描 · 实验功能）
-- **符号搬家（`extract`）与前置过滤**：对仅借用宿主文件 1–2 个具名符号的调用方，生成抽成独立文件的权衡方案（严格遵守成本红线，不发绿色无损标）；推荐前先核验待搬符号不依赖同文件其他顶层符号、不会搬空宿主全部公开面，且确实拆断环边或缩小宿主单点影响范围后再截断候选。
-- **TypeScript 纯类型导入过滤**：默认忽略 `import type`、`export type` 与仅含 `type` 项的具名导入，避免类型擦除边制造伪耦合。
-- **Rust 工作区与模块精准解析**：自动读取 `Cargo.toml`（含 `[package]` / `[lib]` / `[[bin]]`）解析跨 crate 引用与正文全限定路径调用（如 `demo_router::tui::run()`），区分纯 `mod x;` 声明与真实引用，避免 `#[cfg(test)] mod tests` 误造假环。
-- **报告对齐与开源协议**：`W(1) = 0%` 共享底层文件客观说明、榜外方案说明与 `offList` 对齐，新增 [LICENSE](./LICENSE)。
+### v1.7–v1.8.1 更新
+- 代码扫描支持 TS 纯类型导入过滤、Rust workspace / `Cargo.toml` 与正文限定路径解析、符号搬家（`extract`）前置自依赖过滤，并附 AGPL-3.0 [LICENSE](./LICENSE)。
 
 ### v1.6 更新
-- **保权入口拆分（`weightedSplit`，研究笔记第 XXV 册）**：对 `split` / `lazy_split` 在保权口径下逐节点核验**折叠定理**，并按终端线性性 vs 下游合取精确枚举分层判定（`certified` / `curve_only_ey_refuted` / `curve_only_ey_open` / `unproven`），保持成本红线不发绿标。
-- **默认严格证明口径**：界面默认 `S.strict = true`，关闭可对比旧版 v1.3 宽松口径；同步提供零依赖 `agent-cli.js`（CLI + MCP Server）与 `SKILL.md`。
-- **代码扫描与表述收口**：代码扫描默认略去测试文件（CLI/MCP 可用 `--include-tests` 开启）；代码场景一句话总览优先展示循环依赖与最大单点影响范围；理论出处精准表述为可靠性理论与故障树分析基础 + 配套研究笔记第 XVI–XXV 册。
+- 新增第 XXV 册保权入口拆分（`weightedSplit`，折叠定理分层判定 `certified` / `curve_only_ey_refuted` / `curve_only_ey_open`）、默认严格证明口径，以及零依赖 `agent-cli.js`（CLI + MCP）与 `SKILL.md`。
 
 ### v1.5 更新
-- 新增 `explainer.js`：每张方案卡内置三步行动清单、画布顶部一句话总览、一键复制中英文纯文本分析报告、采纳后「本次改动说明」与多步撤销、全站平实通俗词表，以及研究笔记第 XXII 册的 3–5 题容错偏好校准。
+- 新增 `explainer.js`：三步行动清单、画布一句话总览、一键复制中英文纯文本报告、多步撤销、平实词表与 3–5 题容错偏好校准。
 
 ## 文件
 
@@ -142,14 +136,14 @@ printf '发布 <- 主站, 镜像 [or] [target]\n' | node agent-cli.js observe - 
 | `index.html` / `style.css` | 页面结构与深色工作台样式 |
 | `engine.js` | 图编译、SCC、失效传播、W(k)、精确有理数 E[Y]、手术重算与第 XXV 册保权折叠核验 |
 | `presets.js` | 六个内置案例（DSL）与彩蛋 |
-| `scanner.js` | DSL 解析 / 导出、代码依赖提取（实验功能，默认排除测试文件）、GitHub 扫描与 BYOK |
+| `scanner.js` | DSL 解析 / 导出、Docker Compose & GitHub Actions YAML 解析、代码依赖提取、GitHub 扫描与 BYOK |
 | `explainer.js` | 纯函数解释层：三步行动清单、一句话总览、中英文纯文本报告、偏好校准状态机 |
-| `observe.js` / `trace-pane.js` | 单点故障定位、最少观测点规划与溯源界面，见 [OBSERVABILITY.md](./OBSERVABILITY.md) |
+| `observe.js` / `trace-pane.js` | 单点故障定位、逐步排查、预算探针、疑似软聚焦与溯源界面，见 [OBSERVABILITY.md](./OBSERVABILITY.md) |
 | `app.js` | 画布渲染、交互、采纳撤销、偏好校准弹窗与报告复制 |
 | `agent-cli.js` | 零依赖 Agent 插件入口：CLI（`scan` / `dsl` / `diff` / `observe`）与标准 stdio MCP Server（`--mcp`） |
 | `SKILL.md` | Agent Skill 使用说明 |
 | `PROOFS.md` | 支撑「无损」与保权标签的两条数学定理（单调改接定理、折叠定理）完整证明与反例 |
-| `CHANGELOG.md` | 引擎算法细节与 v1.2–v1.10.1 完整变更档案 |
+| `CHANGELOG.md` | 引擎算法细节与 v1.2–v1.11.0 完整变更档案 |
 | `LICENSE` | AGPL-3.0 开源协议 |
 | `selftest.js` / `observe.test.js` / `cli-observe.test.js` | 零依赖自动化测试套件 |
 

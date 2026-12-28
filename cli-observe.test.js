@@ -104,8 +104,127 @@ assert.equal(top1.budgetPlan.probes.length,1);
 assert.match(top1.plainReport,/逐步排查：最多 2 次/);
 assert.match(top1.plainReport,/预算方案（只装 1 个/);
 assert.deepEqual(JSON.parse(CLI.handleRpc(request({dsl,topK:1})).result.content[0].text),top1);
+
+// v1.11.0: Docker Compose & GitHub Actions YAML auto-extraction + --suspect / MCP suspect
+const composeYaml = [
+  'name: demo-stack',
+  'services:',
+  '  db:',
+  '    image: postgres:16',
+  '    networks: [data]',
+  '  cache:',
+  '    image: redis:7',
+  '    networks:',
+  '    - data',
+  '  api:',
+  '    image: my/api',
+  '    depends_on:',
+  '      db:',
+  '        condition: service_healthy',
+  '      cache:',
+  '        condition: service_started',
+  '    networks: [data, web]',
+  '  gateway:',
+  '    image: nginx',
+  '    depends_on:',
+  '    - api',
+  '    networks: [web]'
+].join('\n');
+const compObs = JSON.parse(cli(['observe','-','--suspect','api','--top-k','1'], composeYaml));
+assert.equal(compObs.sourceFormat, 'docker-compose');
+assert.equal(compObs.name, 'demo-stack');
+assert.deepEqual(compObs.targets, ['gateway']);
+assert.deepEqual(compObs.match.suspect, ['api']);
+assert.equal(compObs.match.matches.length, 5); // zero hard elimination
+assert.deepEqual(compObs.match.prioritized.map(x=>x.id).sort(), ['api','cache','db']);
+assert.match(compObs.plainReport, /优先排查（能解释疑似点）/);
+assert.deepEqual(JSON.parse(CLI.handleRpc(request({dsl:composeYaml,suspect:['api'],topK:1})).result.content[0].text), compObs);
+const compAudit = JSON.parse(cli(['dsl','-'], composeYaml));
+assert.equal(compAudit.sourceFormat, 'docker-compose');
+assert.equal(compAudit.domain, 'workflow');
+assert.equal(compAudit.metrics.nodes, 4);
+assert.equal(compAudit.metrics.edges, 3);
+
+const ghaYaml = [
+  'name: CI Pipeline',
+  'on: [push]',
+  'jobs:',
+  '  lint:',
+  '    runs-on: ubuntu-latest',
+  '    steps:',
+  '      - run: |',
+  '          # fake YAML inside run block must be ignored',
+  '          services:',
+  '          needs: fake_job',
+  '  build:',
+  '    name: Build App',
+  '    runs-on: ubuntu-latest',
+  '    needs: lint',
+  '    steps:',
+  '      - run: echo ok',
+  '  deploy:',
+  '    runs-on: self-hosted',
+  '    needs:',
+  '    - lint',
+  '    - build',
+  '    if: always()',
+  '    steps:',
+  '      - run: echo ship'
+].join('\n');
+const ghaObs = JSON.parse(cli(['observe','-'], ghaYaml));
+assert.equal(ghaObs.sourceFormat, 'github-actions');
+assert.equal(ghaObs.name, 'CI Pipeline');
+assert.deepEqual(ghaObs.targets, ['deploy']);
+assert.equal(ghaObs.faults.length, 3);
+assert(!ghaObs.faults.includes('fake_job'));
+
+const inlineCompose = 'services:\n  db: { image: pg, networks: [net1] }\n  api: { image: app, depends_on: [db], networks: [net1] }\n';
+const inlineObs = JSON.parse(cli(['observe','-'], inlineCompose));
+assert.equal(inlineObs.sourceFormat, 'docker-compose');
+assert.deepEqual(inlineObs.targets, ['api']);
+assert.equal(inlineObs.faults.length, 2);
+
+// Regression tests for reviewer-caught YAML edge cases: tabs, property-level flow maps, anchors/aliases, empty maps
+const tabAndFlowCompose = [
+  'services:',
+  '\tdb:',
+  '\t\timage: pg',
+  '\t\tnetworks: { backend: {} }',
+  '\tcache:',
+  '\t\timage: redis',
+  '\t\tdepends_on: {}',
+  '\t\tnetworks: { backend: {} }',
+  '\tapi:',
+  '\t\tdepends_on: { db: { condition: service_healthy }, cache: {} }',
+  '\t\tnetworks: { frontend: {}, backend: {} }',
+  '\tworker:',
+  '\t\tdepends_on: &base_deps',
+  '\t\t\t- db',
+  '\tjob:',
+  '\t\tdepends_on: *base_deps'
+].join('\n');
+const SC = require('./scanner.js');
+const tabFlowParsed = SC.parseConfigYAML(tabAndFlowCompose);
+assert.equal(tabFlowParsed.kind, 'docker-compose');
+assert.equal(tabFlowParsed.graph.nodes.length, 5);
+assert(!tabFlowParsed.graph.nodes.some(n => /[{}:&*]/.test(n.id)), 'YAML flow map / anchor / alias leaked into node IDs');
+const apiNode = tabFlowParsed.graph.nodes.find(n => n.id === 'api');
+assert.deepEqual(apiNode.deps.slice().sort(), ['cache', 'db']);
+const workerNode = tabFlowParsed.graph.nodes.find(n => n.id === 'worker');
+assert.deepEqual(workerNode.deps, ['db']);
+const tabFlowAudit = JSON.parse(cli(['dsl','-'], tabAndFlowCompose));
+assert.equal(tabFlowAudit.sourceFormat, 'docker-compose');
+assert.equal(tabFlowAudit.metrics.nodes, 5);
+assert.equal(tabFlowAudit.metrics.edges, 3);
+
+// Verify Web UI YAML paste banner does not require DSL parse errors (valid YAML parses as standalone nodes with 0 errors)
+const appJs = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+assert(/!\s*\/<-|←|<—|⇐|~>\/\.test\(raw\)\s*&&\s*SC\.looksLikeConfigYAML\(raw\)/.test(appJs),
+  'app.js onDslInput must offer YAML convert banner even when parseDSL emits 0 errors');
+
 for (const args of [{},{dsl,path:'.'},{dsl,budget:-1},{dsl,budget:5000001},{dsl,topK:-1},{dsl,topK:251},{dsl,pinned:['x']},
-    {dsl,pinned:'主站'},{dsl:'A <- B\nbroken <- '},{dsl,readings:[{id:'主站',ok:1}]}]) {
+    {dsl,pinned:'主站'},{dsl,suspect:['x']},{dsl,readings:[{id:'主站',ok:true}],suspect:['主站']},
+    {dsl:'A <- B\nbroken <- '},{dsl,readings:[{id:'主站',ok:1}]}]) {
   assert.equal(CLI.handleRpc(request(args)).result.isError,true);
 }
 console.log('PASS CLI + MCP single-fault observation');

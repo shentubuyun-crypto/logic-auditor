@@ -212,4 +212,20 @@ for (const preset of P) for (const [i,v] of preset.views.entries()) {
   samples++;
 }
 assert.equal(samples,8);
+
+// v1.11.0: suspect / degraded soft-focus never hard-eliminates and bisects top suspects first.
+{
+  const chain=E.compile(S.parseDSL('web <- api [target]\napi <- db\nmetrics <- db [target]').graph);
+  const plan=O.analyze(chain,{pinned:['api']});
+  const m=O.match(chain,plan,[],{suspect:['api']});
+  assert.equal(m.status,'exact');
+  assert.equal(m.matches.length,5); // null + 4 faults, none hard-eliminated
+  assert.deepEqual(m.prioritized.map(x=>x.id).sort(),['api','db']);
+  assert.deepEqual(m.otherMatches.slice().sort(),['metrics','web',null].sort());
+  assert.equal(m.next.focus,true);
+  assert.equal(m.next.id,'metrics'); // pinned target splits db vs api (1/1) before unpinned db
+  assert.equal(O.match(chain,plan,[{id:'api',ok:true}],{suspect:['api']}).status,'unsupported');
+  assert.equal(O.match(chain,plan,[],{suspect:['api','api']}).status,'unsupported');
+  assert.equal(O.match(chain,plan,[],{suspect:['nonexistent']}).status,'unsupported');
+}
 console.log('PASS observe:',checks,'graphs / pin sets,',exhaustive,'subset searches,',samples,'preset views');
