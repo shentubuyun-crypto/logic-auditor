@@ -725,6 +725,7 @@
     $('dslErrors').innerHTML = r.errors.slice(0, 8).map(function (e) { return '<li><button data-line="' + e.line + '">第 ' + e.line + ' 行</button>' + esc(e.msg) + '</li>'; }).join('') + (r.errors.length > 8 ? '<li>… 另有 ' + (r.errors.length - 8) + ' 处</li>' : '');
     var title = dslTitle(raw, '自定义逻辑体系');
     S.scanNote = '';
+    if (!/^# .*\((Docker Compose|GitHub Actions)\)/.test(raw)) S.sourceFormat = null;
     setGraph(r.graph, { name: title.slice(0, 40), syncDsl: false, keepPulled: true, domain: typeof domain === 'string' ? domain : undefined });
     dslStatus(r.errors, r.graph.nodes.length);
     if (!/<-|←|<—|⇐|~>/.test(raw) && SC.looksLikeConfigYAML && SC.looksLikeConfigYAML(raw)) {
@@ -963,7 +964,7 @@
     });
     function one(ev) { var p = ev.curve.points[1]; return p ? (p.exact ? '' : '≤') + pct(p.w) : '—'; }
     tracePane.render(shown(), { lang: S.lang, name: S.name, base: S.c, preview: !!S.preview,
-      partial: !!(S.scanNote && S.code && S.code.truncated), wBefore: one(S.ev), wNow: one(shownEv()) });
+      partial: !!(S.scanNote && S.code && S.code.truncated), warning: (S.sourceFormat && S.scanNote) ? S.scanNote : '', wBefore: one(S.ev), wNow: one(shownEv()) });
   }
   function setTab(t) {
     if (S.tab === 'trace' && t !== S.tab) traceMarks([], []);

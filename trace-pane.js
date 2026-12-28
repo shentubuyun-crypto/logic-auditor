@@ -60,7 +60,9 @@
     }
     function context() {
       return '<div class="tr-context">' + badge(scope.preview ? L('手术预览图', 'Preview') : L('当前图', 'Current'), scope.preview ? 'amber' : 'cyan') +
-        '<span>' + esc(scope.name) + '</span></div>' + (scope.partial ? note(L('使用扫描保留的子图，未覆盖所有文件。', 'Only the retained subgraph is analysed.'), true) : '');
+        '<span>' + esc(scope.name) + '</span></div>' +
+        (scope.partial ? note(L('使用扫描保留的子图，未覆盖所有文件。', 'Only the retained subgraph is analysed.'), true) : '') +
+        (scope.warning ? note('⚠ ' + scope.warning, true) : '');
     }
     function comparison(a) {
       if (!state.before || state.before.base !== scope.base)
@@ -265,7 +267,7 @@
     }
     function render(graph, contextInfo) {
       const same = c === graph && scope && scope.base === contextInfo.base &&
-        ['lang', 'name', 'partial', 'preview', 'wBefore', 'wNow'].every(k => scope[k] === contextInfo[k]);
+        ['lang', 'name', 'partial', 'warning', 'preview', 'wBefore', 'wNow'].every(k => scope[k] === contextInfo[k]);
       c = graph; scope = contextInfo;
       if (!cache.has(c)) cache.set(c, { readings: new Map(), mark: false, budgetK: 2, budgetPlan: null });
       state = cache.get(c);
