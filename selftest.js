@@ -2211,19 +2211,22 @@ console.log('v1.9 · Python AST 对齐扫描与流程/论证剪循环收口');
     && rmNodeMap['结论2'] && rmNodeMap['结论2'].gate === 'or'
     && trCn.scanStats.truncated === true && /扫描范围说明：.*6 个有内部依赖的文件.*3 个.*--max-nodes 1000/.test(trCn.plainReport)
     && trEn.scanStats.truncated === true && /Scope \/ truncation note:.*6 linked files.*3 core files.*--max-nodes 1000/.test(trEn.plainReport)
-    && CLI10.PKG_VERSION === '1.10.0' && trCn.version === CLI10.PKG_VERSION && /v1\.10\.0/.test(mcpDescs) && !/v1\.6/.test(mcpDescs)
+    && CLI10.PKG_VERSION === '1.10.1' && trCn.version === CLI10.PKG_VERSION && /v1\.10\.1/.test(mcpDescs) && !/v1\.6/.test(mcpDescs)
     && /scanNote: truncNote, lang: S\.lang \}\);/.test(app10),
-    'v1.9.1 公开前收口：README DSL 示例照抄可准确解析为 workflow（AND/OR 节点不撞名），CLI 中英文报告与网页复制报告均在截断时写明只分析了核心子图及 --max-nodes 用法，agent-cli 版本与 MCP 描述同步升级至 1.10.0');
+    'v1.9.1 公开前收口：README DSL 示例照抄可准确解析为 workflow（AND/OR 节点不撞名），CLI 中英文报告与网页复制报告均在截断时写明只分析了核心子图及 --max-nodes 用法，agent-cli 版本与 MCP 描述同步升级至 1.10.1');
 })();
 
-// v1.10.0 — single-fault localization smoke test (full suite in observe.test.js / cli-observe.test.js)
+// v1.10.1 — single-fault localization smoke test (full suite in observe.test.js / cli-observe.test.js)
 (function () {
   var O = require('./observe.js');
   var graph = load('结果 <- 主, 备 [or] [target]'), result = O.analyze(graph);
   var matches = O.match(graph, result, [{ id: '结果', ok: true }]);
+  var bp = O.budgetPlan(graph, result, 1);
   ok(result.status === 'exact' && result.upper === 2 && result.after.unique === 3
+    && result.stepwise.max === 2 && result.stepwise.avg === 1
+    && bp.status === 'exact' && bp.probes.length === 1 && bp.after.largest === 2
     && matches.matches.length === 3 && matches.matches.includes(null) && matches.next,
-    'v1.10.0 单点定位：备用可用时两条分支都可能已失效，补两点后可区分全部单点故障');
+    'v1.10.1 单点定位：逐步排查最多/平均次数、预算内只装 1 个探针与补两点全区分全部通过');
 })();
 
 console.log(fails ? '\n有 ' + fails + ' 项未通过' : '\n全部通过');

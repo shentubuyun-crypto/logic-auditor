@@ -235,6 +235,152 @@
     return { status:'exact', matches:remaining.map(row=>row.id), next };
   }
 
+  // Simulate the exact one-step minimax policy of match() starting from
+  // activeCols (targets + pinned) and querying optionalCols on demand.
+  function stepwiseStats(rows, activeCols, optionalCols) {
+    let maxSteps = 0, faultSteps = 0, faultCount = 0;
+    const used = new Uint8Array(optionalCols.length);
+    function walk(subset, depth) {
+      let bestIdx = -1, worst = subset.length;
+      if (subset.length > 1) {
+        for (let i = 0; i < optionalCols.length; i++) {
+          if (used[i]) continue;
+          const col = optionalCols[i];
+          let yes = 0;
+          for (let r = 0; r < subset.length; r++) yes += subset[r].bits[col];
+          const no = subset.length - yes, size = yes > no ? yes : no;
+          if (size < worst) { worst = size; bestIdx = i; }
+        }
+      }
+      if (bestIdx < 0) {
+        for (let r = 0; r < subset.length; r++) {
+          if (subset[r].id !== null) {
+            faultCount++;
+            faultSteps += depth;
+            if (depth > maxSteps) maxSteps = depth;
+          }
+        }
+        return;
+      }
+      const col = optionalCols[bestIdx], yesRows = [], noRows = [];
+      for (let r = 0; r < subset.length; r++) {
+        if (subset[r].bits[col]) yesRows.push(subset[r]); else noRows.push(subset[r]);
+      }
+      used[bestIdx] = 1;
+      walk(yesRows, depth + 1);
+      walk(noRows, depth + 1);
+      used[bestIdx] = 0;
+    }
+    for (const block of partition(rows, activeCols)) walk(block, 0);
+    return {
+      max: maxSteps,
+      avg: faultCount ? Number((faultSteps / faultCount).toFixed(4)) : 0,
+      totalFaults: faultCount,
+      policy: 'minimax-1step'
+    };
+  }
+
+  function betterPartition(a, b) {
+    if (!b) return true;
+    if (a.largest !== b.largest) return a.largest < b.largest;
+    if (a.ambiguousPairs !== b.ambiguousPairs) return a.ambiguousPairs < b.ambiguousPairs;
+    if (a.unique !== b.unique) return a.unique > b.unique;
+    if (a.hidden.length !== b.hidden.length) return a.hidden.length < b.hidden.length;
+    return false;
+  }
+
+  // Pick the most cost-effective subset of k additional probes minimizing the
+  // largest ambiguous group first, then ambiguous pairs, unique faults, hidden.
+  function budgetPlan(c, result, k) {
+    const session = sessions.get(result);
+    if (!session || session.graph !== c || graphKey(c) !== session.key)
+      return { status: 'unsupported', reason: 'stale' };
+    if (!Number.isInteger(k) || k < 0) return { status: 'unsupported', reason: 'input' };
+    const { rows, ids, offset } = session;
+    const active = ids.map((_, i) => i).slice(0, offset);
+    const optionalCols = ids.map((_, i) => i).slice(offset);
+    const cap = Math.min(k, result.upper);
+    if (cap === 0) {
+      return {
+        status: 'exact', k: 0, requested: k, probes: [],
+        before: result.current, after: result.current,
+        stepwiseBefore: result.stepwise, stepwiseAfter: result.stepwise
+      };
+    }
+    if (k >= result.upper) {
+      const recCols = result.recommended.map(id => ids.indexOf(id));
+      const remCols = optionalCols.filter(j => !recCols.includes(j));
+      return {
+        status: result.status === 'exact' ? 'exact' : 'heuristic',
+        k: result.upper, requested: k, probes: result.recommended.slice(),
+        before: result.current, after: result.after,
+        stepwiseBefore: result.stepwise,
+        stepwiseAfter: stepwiseStats(rows, active.concat(recCols), remCols)
+      };
+    }
+    const m = optionalCols.length;
+    const evalCols = cols => summary(partition(rows, active.concat(cols)));
+    let bestCols = null, bestSum = null, exact = false;
+    if (cap === 1) {
+      exact = true;
+      for (let i = 0; i < m; i++) {
+        const cols = [optionalCols[i]], s = evalCols(cols);
+        if (betterPartition(s, bestSum)) { bestSum = s; bestCols = cols; }
+      }
+    } else if (cap === 2 && m <= 60) {
+      exact = true;
+      for (let i = 0; i < m; i++) for (let j = i + 1; j < m; j++) {
+        const cols = [optionalCols[i], optionalCols[j]], s = evalCols(cols);
+        if (betterPartition(s, bestSum)) { bestSum = s; bestCols = cols; }
+      }
+    } else if (cap === 3 && m <= 25) {
+      exact = true;
+      for (let i = 0; i < m; i++) for (let j = i + 1; j < m; j++) for (let t = j + 1; t < m; t++) {
+        const cols = [optionalCols[i], optionalCols[j], optionalCols[t]], s = evalCols(cols);
+        if (betterPartition(s, bestSum)) { bestSum = s; bestCols = cols; }
+      }
+    } else {
+      const chosen = [], chosenSet = new Set();
+      while (chosen.length < cap) {
+        let pickCol = -1, pickSum = null;
+        for (const col of optionalCols) {
+          if (chosenSet.has(col)) continue;
+          const s = evalCols(chosen.concat(col));
+          if (betterPartition(s, pickSum)) { pickSum = s; pickCol = col; }
+        }
+        chosen.push(pickCol); chosenSet.add(pickCol); bestSum = pickSum;
+      }
+      bestCols = chosen;
+      for (let pass = 0; pass < 3; pass++) {
+        let improved = false;
+        for (let idx = 0; idx < bestCols.length; idx++) {
+          const oldCol = bestCols[idx];
+          for (const cand of optionalCols) {
+            if (chosenSet.has(cand)) continue;
+            const trial = bestCols.slice(); trial[idx] = cand;
+            const s = evalCols(trial);
+            if (betterPartition(s, bestSum)) {
+              chosenSet.delete(oldCol); chosenSet.add(cand);
+              bestCols = trial; bestSum = s; improved = true; break;
+            }
+          }
+          if (improved) break;
+        }
+        if (!improved) break;
+      }
+    }
+    const pickedSet = new Set(bestCols);
+    const remCols = optionalCols.filter(j => !pickedSet.has(j));
+    return {
+      status: exact ? 'exact' : 'heuristic',
+      k: bestCols.length, requested: k,
+      probes: bestCols.map(j => ids[j]),
+      before: result.current, after: bestSum,
+      stepwiseBefore: result.stepwise,
+      stepwiseAfter: stepwiseStats(rows, active.concat(bestCols), remCols)
+    };
+  }
+
   function analyze(c, options={}) {
     const meta=inspect(c);
     if (meta.status!=='ready') return meta;
@@ -257,7 +403,7 @@
       for (const j of graph.dormantList) if (graph.locked[j]) paradox.add(graph.g.nodes[j].id);
       return { id, bits:Uint8Array.from(ids,x=>Number(state[x]==='ok')) };
     });
-    const all=ids.map((_,i)=>i), active=all.slice(0,offset);
+    const all=ids.map((_,i)=>i), active=all.slice(0,offset), optionalCols=all.slice(offset);
     const complete=partition(rows,all);
     const blocks=partition(complete.map(p=>p[0]),active);
     const plan=solve(blocks,optional,offset,budget);
@@ -265,11 +411,12 @@
     const current=summary(partition(rows,active));
     const after=summary(partition(rows,active.concat(plan.recommended.map(x=>ids.indexOf(x)))));
     if (after.classes!==complete.length) throw new Error('Incomplete observation cover');
-    const result={...meta,...plan,budget,pinned,before,current,after,paradox:Array.from(paradox)};
+    const stepwise=stepwiseStats(rows,active,optionalCols);
+    const result={...meta,...plan,budget,pinned,before,current,after,stepwise,paradox:Array.from(paradox)};
     sessions.set(result,{graph:c,key:graphKey(c),rows,ids,offset});
     return result;
   }
-  const api = { inspect, readout, analyze, match, MAX_N, MAX_BUDGET, DEFAULT_BUDGET };
+  const api = { inspect, readout, analyze, match, budgetPlan, MAX_N, MAX_BUDGET, DEFAULT_BUDGET };
   if (typeof module!=='undefined' && module.exports) module.exports=api;
   else root.LAObserve=api;
 })(typeof window!=='undefined'?window:globalThis);

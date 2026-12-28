@@ -554,6 +554,13 @@ p.hint.contract { border-style: dashed; }
 .tr-marker { pointer-events:none; stroke:var(--bg); stroke-width:1.7px; }
 .tr-marker.pin { fill:var(--green); }
 .tr-marker.extra { fill:var(--cyan); }
+.tr-pills { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 6px; }
+.tr-pill { font:inherit; font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid var(--line2); background:var(--panel2); color:var(--ink2); cursor:pointer; }
+.tr-pill:hover { border-color:var(--cyan); color:var(--ink); }
+.tr-pill.on { border-color:var(--cyan); background:rgba(56,189,248,.16); color:var(--cyan); font-weight:600; }
+.tr-probes { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
+#tab-trace button.tr-chip { padding:2px 8px; border-radius:999px; border:1px solid var(--line2); background:var(--panel2); color:var(--cyan); font-size:12px; }
+#tab-trace button.tr-chip:hover { border-color:var(--cyan); text-decoration:none; }
 #rightPane .tabs button { min-width:0; padding-inline:2px; white-space:normal; overflow-wrap:anywhere; }
 @media(max-width:1150px) { #rightPane .tabs button { font-size:12px; } }
 

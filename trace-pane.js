@@ -1,4 +1,4 @@
-/* Logic Auditor — observability workspace (single-fault localization & minimum probes).
+/* Logic Auditor — observability workspace (stepwise diagnosis, budget probes & full cover).
  * Graph and simulations stay in app.js.
  * Cache by compiled graph identity, including separate surgery previews. */
 (function (root) {
@@ -20,8 +20,8 @@
         esc(arg == null ? '' : arg) + '">' + esc(text) + '</button>';
     }
     const row = str => '<div class="tr-row">' + str + '</div>';
-    function details(id, title, body) {
-      return '<details id="' + id + '"><summary>' + esc(title) + '</summary>' + body + '</details>';
+    function details(id, title, body, open) {
+      return '<details id="' + id + '"' + (open ? ' open' : '') + '><summary>' + esc(title) + '</summary>' + body + '</details>';
     }
     function problem(reason) {
       const text = {
@@ -35,11 +35,28 @@
     function scan(pinned) {
       const a = obs.analyze(c, { pinned });
       state.a = a;
+      state.budgetPlan = null;
       if (!a.recommended || !a.recommended.length) state.mark = false;
       if (a.status === 'unsupported') return;
+      if (a.upper >= 2) {
+        const opts = budgetChoices(a.upper);
+        if (!opts.includes(state.budgetK)) state.budgetK = opts.includes(2) ? 2 : opts[0];
+      } else {
+        state.budgetK = 0;
+      }
       // A pinned column can be dropped. Forget its reading as well.
       const valid = new Set(a.targets.concat(a.pinned));
       for (const id of state.readings.keys()) if (!valid.has(id)) state.readings.delete(id);
+    }
+    function budgetChoices(upper) {
+      return [1, 2, 3, 5].filter(k => k < upper);
+    }
+    function currentBudget(a) {
+      if (!obs.budgetPlan || a.status === 'unsupported' || a.upper < 2 || !state.budgetK) return null;
+      if (!state.budgetPlan || state.budgetPlan.requested !== state.budgetK) {
+        state.budgetPlan = obs.budgetPlan(c, a, state.budgetK);
+      }
+      return state.budgetPlan;
     }
     function context() {
       return '<div class="tr-context">' + badge(scope.preview ? L('手术预览图', 'Preview') : L('当前图', 'Current'), scope.preview ? 'amber' : 'cyan') +
@@ -53,9 +70,10 @@
       const same = (x, y) => x.length === y.length && x.every(v => y.includes(v));
       const comparable = same(a.targets, prev.targets) && same(a.faults, prev.faults);
       return '<div class="tr-block"><b>' + L('手术前后 · 两种能力', 'Before / preview') + '</b>' +
-        '<p>W(1)　' + esc(scope.wBefore) + ' → ' + esc(scope.wNow) + '</p><p>' + L('仅目标能定位', 'Targets only') + '　' +
-        prev.before.unique + '/' + prev.faults.length + ' → ' + a.before.unique + '/' + a.faults.length + '</p><p>' +
-        L('全观测能定位', 'All sensors') + '　' + prev.after.unique + '/' + prev.faults.length + ' → ' + a.after.unique + '/' + a.faults.length + '</p>' +
+        '<p>W(1)　' + esc(scope.wBefore) + ' → ' + esc(scope.wNow) + '</p>' +
+        '<p>' + L('逐步排查最多', 'Stepwise max') + '　' + prev.stepwise.max + ' → ' + a.stepwise.max + L(' 次', ' checks') + '</p>' +
+        '<p>' + L('仅目标能定位', 'Targets only') + '　' + prev.before.unique + '/' + prev.faults.length + ' → ' + a.before.unique + '/' + a.faults.length + '</p>' +
+        '<p>' + L('全观测能定位', 'All sensors') + '　' + prev.after.unique + '/' + prev.faults.length + ' → ' + a.after.unique + '/' + a.faults.length + '</p>' +
         note(comparable ? L('两项分别衡量最低保留率和定位能力。', 'Survival and localization use different measures.') :
           L('目标或故障集合已变，请分别看待两个比例。', 'Different targets or fault sets. Compare with care.'), !comparable) + '</div>';
     }
@@ -70,57 +88,93 @@
       if (!sets.length) return '';
       return details(id, title + ' · ' + sets.length, sets.map((g, i) => '<div class="tr-group"><b>G' + (i + 1) + '</b> ' + idsLine(g, g.length) + '</div>').join(''));
     }
+    function budgetBlock(a) {
+      const choices = budgetChoices(a.upper);
+      if (!choices.length) return '';
+      const bp = currentBudget(a);
+      if (!bp || bp.status === 'unsupported') return '';
+      const isExact = bp.status === 'exact';
+      const pills = choices.map(k =>
+        '<button type="button" class="tr-pill' + (k === state.budgetK ? ' on' : '') + '" data-tr="budget" data-arg="' + k + '">' +
+        L('只装 ' + k + ' 个', 'Add ' + k) + '</button>').join('');
+      const probeBtns = bp.probes.map(id =>
+        '<button class="tr-link tr-chip" type="button" data-locate="' + esc(id) + '">' + esc(name(id)) + '</button>').join(' ');
+      return '<div class="tr-block tr-budget"><div class="tr-row"><b>' + L('预算有限？只装几个最划算', 'Limited budget? Best probes to add') + '</b>' +
+        badge(isExact ? L('精确最优', 'Optimal for k') : L('启发式方案', 'Heuristic'), isExact ? 'cyan' : 'amber') + '</div>' +
+        '<div class="tr-pills">' + pills + '</div>' +
+        '<p class="tr-probes">' + L('建议优先装：', 'Recommended: ') + probeBtns + '</p>' +
+        '<p class="tr-muted">' +
+        L('最大混淆组 ', 'Largest ambiguous group ') + '<strong>' + bp.before.largest + ' → ' + bp.after.largest + '</strong>' +
+        L(' · 唯一定位 ', ' · Uniquely located ') + '<strong>' + bp.before.unique + ' → ' + bp.after.unique + '</strong>/' + a.faults.length +
+        L(' · 逐步排查最多 ', ' · Stepwise max ') + '<strong>' + bp.stepwiseBefore.max + ' → ' + bp.stepwiseAfter.max + '</strong>' + L(' 次', '') + '</p>' +
+        row(btn('budget-apply', L('把这 ' + bp.probes.length + ' 个加入试算', 'Pin these ' + bp.probes.length), '', 'primary') +
+          btn('budget-mark', state.mark === 'budget' ? L('隐藏标记', 'Hide marks') : L('在图上标记', 'Mark on graph'))) +
+        '</div>';
+    }
     function faultPanel() {
       if (!obs) return problem();
       if (!state.a) scan([]);
       const a = state.a;
       if (a.status === 'unsupported') return context() + problem(a.reason);
-      const n = a.faults.length, exact = a.status === 'exact';
-      const title = a.upper ? (exact ? L('最少再看 ' + a.upper + ' 个点', 'Observe ' + a.upper + ' more') :
-        L('可行方案加看 ' + a.upper + ' 个点', 'Plan: add ' + a.upper + ' points')) : L('无需额外观测点', 'No extra sensors needed');
-      let h = context() + '<div class="tr-hero"><div class="tr-row"><strong>' + title + '</strong>' +
-        badge(exact ? L('已证最少', 'Minimum proven') : L('最优数 ', 'Bounds ') + a.lower + '–' + a.upper, exact ? 'green' : 'amber') + '</div>' +
+      const n = a.faults.length, exact = a.status === 'exact', sw = a.stepwise || { max: 0, avg: 0 };
+      const title = sw.max
+        ? L('出故障时，最多查 ' + sw.max + ' 次就能找到', 'At most ' + sw.max + ' checks to locate a fault')
+        : L('无需额外观测点', 'No extra sensors needed');
+      const subBadge = sw.max
+        ? badge(L('平均 ' + sw.avg.toFixed(1) + ' 次', 'Avg ' + sw.avg.toFixed(1)), 'cyan')
+        : badge(L('已达上限', 'At limit'), 'green');
+      let h = context() + '<div class="tr-hero"><div class="tr-row"><strong>' + title + '</strong>' + subBadge + '</div>' +
+        (sw.max
+          ? '<p class="tr-muted">' + L('按下方「逐步反查」依次核对即可。若想平时一次装齐固定监控（无需逐步查），', 'Follow step-by-step checks below. To distinguish all faults upfront without follow-up checks, ') +
+            (exact
+              ? L('最少还需装 <b>' + a.upper + '</b> 个点（已证最少）。', 'add at least <b>' + a.upper + '</b> sensors (minimum proven).')
+              : L('可行方案为 <b>' + a.upper + '</b> 个点（最少在 ' + a.lower + '–' + a.upper + ' 之间）。', 'a feasible plan adds <b>' + a.upper + '</b> sensors (bounds ' + a.lower + '–' + a.upper + ').')) + '</p>'
+          : '<p class="tr-muted">' + L('现有观测点已达到单点故障的区分上限。', 'Current sensors already reach the single-fault localization limit.') + '</p>') +
         '<p>' + L('能唯一定位的单点故障', 'Uniquely identifiable single faults') + '</p>' +
         metricLine(L('只看目标', 'Targets'), a.before, n) +
         (a.pinned.length ? metricLine(L('当前记录', 'Pinned'), a.current, n) : '') +
-        metricLine(L('按建议记录', 'With plan'), a.after, n) +
+        metricLine(L('全区分上限', 'With full plan'), a.after, n) +
         '<p class="tr-muted">' + L('只看目标时，有 ', 'Targets alone hide ') +
         '<b>' + a.before.hidden.length + '</b>' + L(' 种故障与未干预时表现相同。', ' faults.') +
         (a.before.hidden.length ? ' ' + idsLine(a.before.hidden, 3) : '') + '</p></div>';
-      if (!exact) h += note(L('已到搜索预算。上界方案可复查，最少数量仍在上下界之间。', 'Search cap reached. The upper bound is feasible, optimality is open.'), true);
+      if (!exact) h += note(L('固定监控方案已到搜索预算。上界方案可复查，最少数量仍在上下界之间。', 'Static placement hit the search cap. The upper bound is feasible; optimality is open.'), true);
       if (a.after.groups.length) h += note(L('即使查看全部许可节点，仍有 ' + a.after.groups.length + ' 组无法区分。方案只保证达到可区分上限。',
         'Indistinguishable groups even with all sensors: ' + a.after.groups.length + '. The plan reaches that limit.'), true);
       if (a.paradox.length) h += note(L('涉及覆盖冲突，按现有传播规则解释。请复查节点 ', 'Override conflicts under current propagation rules: ') + a.paradox.map(name).join(', '), true);
       if (scope.preview) h += comparison(a);
-      h += '<div class="tr-actions">' + btn('diagnose', L('用读数反查', 'Diagnose')) +
-        btn('pins', L('已有记录点', 'Existing points') + ' · ' + a.pinned.length) + btn('save', L('导出', 'Export')) + '</div>';
-      h += '<div id="tr-live"></div>' + details('tr-diag', L('根据观测反查故障', 'Diagnose observed states'),
-        note(L('选取你确实知道的读数。未填的值保持未知。', 'Enter known readings only. Empty values remain unknown.')) +
+      h += '<div class="tr-actions">' + btn('diagnose', L('逐步反查故障', 'Step-by-step diagnose'), '', 'primary') +
+        btn('pins', L('已有监控点', 'Existing sensors') + ' · ' + a.pinned.length) + btn('save', L('导出', 'Export')) + '</div>';
+      h += '<div id="tr-live"></div>' + details('tr-diag', L('根据观测逐步反查故障', 'Step-by-step fault diagnosis'),
+        note(L('填入你目前确认的状态，未填的留「未知」。系统会提示下一步查哪一个最省事。', 'Enter known readings only. Leave unknown nodes blank to get the next best check.')) +
         '<div id="tr-match" aria-live="polite"></div><div id="tr-inputs"></div>' +
         row(btn('use', L('填入当前模拟', 'Read simulation')) + btn('clear', L('清空读数', 'Clear'))));
+      h += budgetBlock(a);
       h += details('tr-pins', L('配置已有观测点', 'Set existing sensors'),
-        note(L('目标始终纳入方案。勾选你已经记录的点，计算还缺哪些。', 'Targets are always visible. Choose sensors you already have.')) +
+        note(L('目标始终纳入方案。勾选你已经监控的点，重新计算还缺哪些。', 'Targets are always visible. Choose sensors you already have.')) +
         (a.candidates.length ? '<div class="tr-scroll">' + a.candidates.map((id, i) => '<label class="tr-check"><input type="checkbox" data-pin="' + i + '"' +
           (a.pinned.includes(id) ? ' checked' : '') + '>' + esc(name(id)) + '</label>').join('') + '</div>' + row(btn('reset', L('只保留目标', 'Targets only'))) :
           note(L('没有额外可观测的节点。', 'No additional eligible nodes.'))));
       if (a.recommended.length) {
-        h += '<h3>' + L('增设记录点', 'Additional sensors') + '</h3>' + row(btn('accept', L('全部加入试算', 'Try all'), '', 'primary') +
-          btn('highlight', state.mark ? L('隐藏标记', 'Hide marks') : L('在图上标记', 'Mark on graph'))) +
-          note(L('查看一对故障如何由该点区分。点击情形即可替换画布上的模拟。', 'Each pair needs this point within the plan. Click a scenario to replace the canvas simulation.'));
-        if (state.mark) h += note(L('图上蓝点表示建议，绿点表示已记录。', 'Blue dots mark suggestions, green dots mark pinned sensors.'));
-        h += a.witnesses.map(p => '<article class="tr-sensor"><div class="tr-row">' +
+        const fullHead = L('平时一次装齐固定监控（' + (exact ? '已证最少 ' : '可行方案 ') + a.upper + ' 个）',
+          'Install all static sensors upfront (' + (exact ? 'min proven ' : 'plan ') + a.upper + ')');
+        let fullBody = row(btn('accept', L('全部加入试算', 'Try all')) +
+          btn('highlight', state.mark === 'full' ? L('隐藏标记', 'Hide marks') : L('在图上标记', 'Mark on graph'))) +
+          note(L('每个建议点都附带一对只能由它分开的故障见证。点击情形即可替换画布模拟。', 'Each pair needs this point within the plan. Click a scenario to replace the canvas simulation.'));
+        if (state.mark) fullBody += note(L('图上蓝点表示建议，绿点表示已监控。', 'Blue dots mark suggestions, green dots mark pinned sensors.'));
+        fullBody += a.witnesses.map(p => '<article class="tr-sensor"><div class="tr-row">' +
           '<button class="tr-link" type="button" data-locate="' + esc(p.id) + '">' + esc(name(p.id)) + '</button>' +
           (p.forced ? badge(L('必选', 'Required'), 'cyan') : '') +
           btn('add', L('加入', 'Add'), a.candidates.indexOf(p.id)) + '</div>' +
           [p.a, p.b].map((x, j) => '<div class="tr-proof">' + btn('run', name(x), a.faults.indexOf(x), 'tr-link') +
             '<b class="' + ((j ? p.bOk : p.aOk) ? 'tr-good' : 'warn') + '">' + ((j ? p.bOk : p.aOk) ? L('可用', 'Up') : L('不可用', 'Down')) + '</b></div>').join('') + '</article>').join('');
+        h += details('tr-full', fullHead, fullBody, a.upper <= 4);
       }
       h += groups(L('当前仍混淆', 'Currently ambiguous'), a.current.groups, 'tr-ambiguous') +
         groups(L('全部观测仍混淆', 'Irreducible groups'), a.after.groups, 'tr-residual');
-      h += details('tr-scope', L('假设与口径', 'Assumptions'), note(L('按正常或恰好一个节点直接失效，比较各点可用状态。包括目标本身失效。跳过虚拟和休眠故障源。这里只建议读哪些状态，不会写入日志或改动你的图。',
-        'Baseline or one failed node, including a target. Virtual and dormant fault sources are excluded. Observations are availability bits. No logs or graph edits.')) +
-        note(L('目标 ' + a.targets.length + ' 个，单点故障 ' + n + ' 种。它们与 W(1) 的失效范围可以不同。求最少新增点以区分所有能区分的情形。必选表示这对情形只能靠该点区分。',
-          a.targets.length + ' targets, ' + n + ' faults. Fault sets can differ from W(1). Minimize extra sensors separating all distinguishable pairs. Required means only this sensor separates its pair.')));
+      h += details('tr-scope', L('假设与口径', 'Assumptions'), note(L('按正常或恰好一个节点直接失效，比较各点可用状态（含目标本身失效；跳过虚拟和休眠故障源）。最适合流程、服务架构、CI 流水线与电路规划。不会写入日志或改动原图。',
+        'Baseline or one failed node, including targets (virtual and dormant sources excluded). Best suited for workflows, services, pipelines, and circuits. No logs or graph edits.')) +
+        note(L('目标 ' + a.targets.length + ' 个，单点故障 ' + n + ' 种。逐步排查次数按「下一步建议」单步最坏最小策略实测；一次装齐按最小命中集求解（必选表示这对情形只能靠该点区分）。',
+          a.targets.length + ' targets, ' + n + ' faults. Stepwise counts follow the one-step minimax policy; upfront placement solves minimum hitting set (Required means only this sensor separates its pair).')));
       return h;
     }
     function live(pulled) {
@@ -162,8 +216,13 @@
     }
     function paint() {
       const a = state.a;
-      if (a && state.mark && a.status !== 'unsupported') api.mark(a.pinned, a.recommended);
-      else api.mark([], []);
+      if (!a || a.status === 'unsupported' || !state.mark) { api.mark([], []); return; }
+      if (state.mark === 'budget') {
+        const bp = currentBudget(a);
+        api.mark(a.pinned, bp && bp.probes ? bp.probes : []);
+      } else {
+        api.mark(a.pinned, a.recommended);
+      }
     }
     function draw() {
       host.innerHTML = faultPanel();
@@ -174,7 +233,7 @@
       const same = c === graph && scope && scope.base === contextInfo.base &&
         ['lang', 'name', 'partial', 'preview', 'wBefore', 'wNow'].every(k => scope[k] === contextInfo[k]);
       c = graph; scope = contextInfo;
-      if (!cache.has(c)) cache.set(c, { readings: new Map(), mark: false });
+      if (!cache.has(c)) cache.set(c, { readings: new Map(), mark: false, budgetK: 2, budgetPlan: null });
       state = cache.get(c);
       if (!same) draw();
       else { paint(); live(api.pulled()); }
@@ -203,12 +262,14 @@
     function save() {
       const a = state.a;
       const readings = Array.from(state.readings, ([id, ok]) => ({ id, ok }));
+      const bp = currentBudget(a);
       const report = {
         type: 'single-fault-observation',
         graph: scope.name,
         preview: scope.preview,
         partial: scope.partial,
         result: a,
+        budgetPlan: bp || undefined,
         readings: readings,
         match: obs.match(c, a, readings)
       };
@@ -235,7 +296,23 @@
       if (op === 'save') { save(); return; }
       const a = state.a;
       if (op === 'diagnose' || op === 'pins') { jump(op === 'pins' ? 'tr-pins' : 'tr-diag'); return; }
-      if (op === 'highlight') { state.mark = !state.mark; update(); return; }
+      if (op === 'highlight') { state.mark = state.mark === 'full' ? false : 'full'; update(); return; }
+      if (op === 'budget') {
+        state.budgetK = +arg;
+        state.budgetPlan = null;
+        update();
+        return;
+      }
+      if (op === 'budget-mark') { state.mark = state.mark === 'budget' ? false : 'budget'; update(); return; }
+      if (op === 'budget-apply') {
+        const bp = currentBudget(a);
+        if (bp && bp.probes && bp.probes.length) {
+          scan(a.pinned.concat(bp.probes));
+          update();
+          jump('tr-diag');
+        }
+        return;
+      }
       if (op === 'run') { api.simulate(+arg < 0 ? [] : [a.faults[+arg]]); return; }
       if (op === 'focus') { focusRead(+arg); return; }
       if (op === 'use' || op === 'clear') {

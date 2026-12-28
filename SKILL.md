@@ -29,13 +29,13 @@ From the repository root containing `agent-cli.js` (zero external dependencies, 
    node agent-cli.js diff <before-dir> <after-dir> --json
    ```
 
-4. **Plan observation points & diagnose a single fault** (v1.10.0, read-only, opt-in):
+4. **Plan observation points & diagnose a single fault** (v1.10.1, read-only, opt-in; best suited for workflows, services, CI pipelines, and circuits):
    ```bash
-   node agent-cli.js observe graph.dsl --json
+   node agent-cli.js observe graph.dsl --top-k 2 --json
    printf 'out <- A, B [or] [target]\n' | node agent-cli.js observe - --pin A --ok out --report --lang acad
    ```
-   - Accepts a directory, a DSL file, or `-` for DSL on stdin. Repeat `--pin ID` to include existing non-target probes. Use `--budget 0` to stop at initial bounds. Use MCP tool `observe_dependencies` with exactly one of `path` or `dsl`, plus optional `pinned` (array of IDs) and `budget` (0 to 5000000).
-   - Compare `current.hidden`, `recommended`, and `after.groups`. Each simulation covers a healthy baseline (`null`) or one active real node failing, including targets. Call a count minimal only for `exact`; for `bounded`, report the interval `lower`–`upper` and the feasible plan; for `unsupported`, report `reason`. Disclose any scan truncation. No probes are installed.
+   - Accepts a directory, a DSL file, or `-` for DSL on stdin. Repeat `--pin ID` to include existing non-target probes, and pass `--top-k K` (MCP `topK`) to get the most cost-effective subset of `K` permanent probes. Use `--budget 0` to stop at initial bounds. Use MCP tool `observe_dependencies` with exactly one of `path` or `dsl`, plus optional `pinned` (array of IDs), `topK`, and `budget` (0 to 5000000).
+   - Lead with `stepwise` (`max` and `avg` adaptive checks following `match.next`), `current.hidden`, and `budgetPlan` (when `topK` is set), alongside full static placement (`recommended`, `after.groups`). Call a static count minimal only for `exact`; for `bounded`, report `lower`–`upper` and the feasible plan; for `unsupported`, report `reason`. Disclose any scan truncation. No probes are installed.
    - Use `--ok ID` or `--down ID` once per measured node, or pass MCP `readings` such as `[{"id":"out","ok":true}]`. `match.matches` lists compatible scenarios (empty means conflicting readings or assumptions); `match.next` recommends a single next check prioritizing existing probes.
 
 ## Interpretation & Honesty Rules

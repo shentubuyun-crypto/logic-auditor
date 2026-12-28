@@ -196,6 +196,15 @@ for (const preset of P) for (const [i,v] of preset.views.entries()) {
   const q=test(c,[],O.inspect(c).candidates.length<=10);
   if (preset.id==='workflow' && i===1) {
     assert.deepEqual([q.before.hidden.length,q.before.unique,q.after.unique,q.upper],[5,1,18,14]);
+    assert.equal(q.stepwise.max,4);
+    assert(Math.abs(q.stepwise.avg-16/6)<1e-3);
+    const b1=O.budgetPlan(c,q,1), b2=O.budgetPlan(c,q,2), b3=O.budgetPlan(c,q,3);
+    assert.equal(b1.status,'exact'); assert.equal(b1.after.largest,6); assert.equal(b1.stepwiseAfter.max,3);
+    assert.equal(b2.status,'exact'); assert.equal(b2.after.largest,5); assert.equal(b2.stepwiseAfter.max,3);
+    assert.equal(b3.status,'exact'); assert.equal(b3.after.largest,4); assert.equal(b3.stepwiseAfter.max,2);
+    assert.equal(O.budgetPlan(c,q,0).probes.length,0);
+    assert.equal(O.budgetPlan(c,q,99).k,14);
+    assert.equal(O.budgetPlan(c,q,-1).status,'unsupported');
     const d=O.match(c,q,q.targets.map(id=>({id,ok:true})));
     assert.deepEqual(d.next,{id:'24h自动热修',yes:4,no:2,pinned:false});
   }

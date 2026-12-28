@@ -96,7 +96,15 @@ try {
 
 const payload = cli(['--mcp'],JSON.stringify(request(opts))+'\n');
 assert.deepEqual(JSON.parse(JSON.parse(payload).result.content[0].text),pinned);
-for (const args of [{},{dsl,path:'.'},{dsl,budget:-1},{dsl,budget:5000001},{dsl,pinned:['x']},
+const top1 = JSON.parse(cli(['observe','-','--top-k','1'],dsl));
+assert.equal(top1.stepwise.max,2);
+assert.equal(top1.budgetPlan.status,'exact');
+assert.equal(top1.budgetPlan.k,1);
+assert.equal(top1.budgetPlan.probes.length,1);
+assert.match(top1.plainReport,/逐步排查：最多 2 次/);
+assert.match(top1.plainReport,/预算方案（只装 1 个/);
+assert.deepEqual(JSON.parse(CLI.handleRpc(request({dsl,topK:1})).result.content[0].text),top1);
+for (const args of [{},{dsl,path:'.'},{dsl,budget:-1},{dsl,budget:5000001},{dsl,topK:-1},{dsl,topK:251},{dsl,pinned:['x']},
     {dsl,pinned:'主站'},{dsl:'A <- B\nbroken <- '},{dsl,readings:[{id:'主站',ok:1}]}]) {
   assert.equal(CLI.handleRpc(request(args)).result.isError,true);
 }

@@ -107,11 +107,14 @@ printf '发布 <- 主站, 镜像 [or] [target]\n' | node agent-cli.js observe - 
 
 ## 近期更新摘要
 
-> 完整引擎算法细节、v1.2–v1.10.0 历史记录与兼容性契约已归档至 [CHANGELOG.md](./CHANGELOG.md)。
+> 完整引擎算法细节、v1.2–v1.10.1 历史记录与兼容性契约已归档至 [CHANGELOG.md](./CHANGELOG.md)。
 
-### v1.10.0 更新（单点故障溯源与最少观测点）
-- **「溯源（Trace）」面板与 `observe.js`**：找出被备用路遮蔽或互相混淆的单点故障，算出最少需要增设的观测/健康检查点（`exact` 标「已证最少」，超预算诚实标 `bounded` 上下界），支持填入已知状态逐步反查、导出 JSON，并在手术预览时并排对比最低保留率 `W(1)` 与单点定位能力。
-- **CLI & MCP 扩展**：新增 `node agent-cli.js observe` 与只读 MCP 工具 `observe_dependencies`，保留原有认证口径不变。
+### v1.10–v1.10.1 更新（单点故障溯源、逐步排查与预算探针）
+- **「溯源（Trace）」面板与 `observe.js`**（最适合协作流程、服务/CI 流水线与电路）：
+  - **逐步排查优先**：直接给出出故障时按提示逐步核对的最多次数与平均次数（如发版流程最多 4 次 / 平均 2.7 次），并支持填入已知可用/不可用状态逐步反查；
+  - **预算有限只装 k 个**：支持一键查看「只装 1 / 2 / 3 个常驻监控点」的最划算方案与最大混淆组缩减幅度；
+  - **平时一次装齐固定监控**：基于传感器布置最小命中集（Frisk & Krysander）给出已证最少数量或上下界，并在手术预览中并排对比最低保留率 `W(1)` 与定位能力。
+- **CLI & MCP 扩展**：新增 `node agent-cli.js observe`（支持 `--top-k` 预算推荐）与只读 MCP 工具 `observe_dependencies`，保留原有认证口径不变。
 
 ### v1.9–v1.9.1 更新（Python 扫描、流程/论证剪循环与多条缩环搬家）
 - **Python 静态扫描对齐 `ast`**：先剥离三引号字符串与注释，默认忽略 `if TYPE_CHECKING:`（含 `typing.TYPE_CHECKING` / `t.TYPE_CHECKING`）块内导入；绝对导入只从最外层包目录起算，不与标准库 `json` / `typing` / `http` 误撞；修复 `from . import X` 回退本包 `__init__.py`，并支持包外脚本同目录导入（实测 `requests` / `flask` / `httpie` 主包内边集与 Python `ast` 一致）。
@@ -146,7 +149,7 @@ printf '发布 <- 主站, 镜像 [or] [target]\n' | node agent-cli.js observe - 
 | `agent-cli.js` | 零依赖 Agent 插件入口：CLI（`scan` / `dsl` / `diff` / `observe`）与标准 stdio MCP Server（`--mcp`） |
 | `SKILL.md` | Agent Skill 使用说明 |
 | `PROOFS.md` | 支撑「无损」与保权标签的两条数学定理（单调改接定理、折叠定理）完整证明与反例 |
-| `CHANGELOG.md` | 引擎算法细节与 v1.2–v1.10.0 完整变更档案 |
+| `CHANGELOG.md` | 引擎算法细节与 v1.2–v1.10.1 完整变更档案 |
 | `LICENSE` | AGPL-3.0 开源协议 |
 | `selftest.js` / `observe.test.js` / `cli-observe.test.js` | 零依赖自动化测试套件 |
 

@@ -23,7 +23,7 @@ var SKIP_DIR = {
   '.next': 1, '.venv': 1, venv: 1, __pycache__: 1, vendor: 1, coverage: 1, '.idea': 1, '.vscode': 1
 };
 var MCP_VERSION = '2024-11-05';
-var PKG_VERSION = '1.10.0';
+var PKG_VERSION = '1.10.1';
 
 function posInt(v, fallback) {
   var n = Number(v);
@@ -327,11 +327,23 @@ function observationReport(r, lang) {
       (ids.length > 10 ? L(' …（完整列表见 --json）', ' … (full list in --json)') : '');
   }
   lines.push(L('分别模拟正常和每个活动实体节点失效（含目标），只查看可用性。', 'Compare healthy and each single active real-node failure, including targets, by availability alone.'));
+  if (r.stepwise) {
+    lines.push(L('出故障时逐步排查：最多 ', 'Stepwise diagnosis: at most ') + r.stepwise.max +
+      L(' 次（平均 ', ' checks (avg ') + r.stepwise.avg.toFixed(1) + L(' 次）', ')'));
+  }
   if (r.pinned.length) lines.push(L('已有观测点：', 'Pinned: ') + list(r.pinned));
   lines.push(L('当前看不出异常的故障数：', 'Currently hidden failures: ') + r.current.hidden.length +
     (r.current.hidden.length ? ' · ' + list(r.current.hidden) : ''));
+  if (r.budgetPlan && r.budgetPlan.status !== 'unsupported') {
+    var bp = r.budgetPlan;
+    lines.push(L('预算方案（只装 ' + bp.k + ' 个，' + (bp.status === 'exact' ? '精确最优' : '启发式') + '）：',
+      'Budget plan (add ' + bp.k + ', ' + bp.status + '): ') +
+      (bp.probes.length ? list(bp.probes) : L('无', 'none')) +
+      L(' · 最大混淆组 ', ' · largest group ') + bp.before.largest + ' → ' + bp.after.largest +
+      L(' · 逐步排查最多 ', ' · stepwise max ') + bp.stepwiseBefore.max + ' → ' + bp.stepwiseAfter.max);
+  }
   lines.push((r.status === 'exact'
-    ? L('最少增设观测点：', 'Minimum additions: ') + r.upper
+    ? L('平时一次装齐固定监控，最少增设观测点：', 'Minimum additions: ') + r.upper + L('', ' (upfront static placement)')
     : L('预算内仅证得增设数量范围：', 'Budget reached. Additional point count is bounded by ') + r.lower + '–' + r.upper) +
     (r.recommended.length ? ' · ' + list(r.recommended) : ''));
   lines.push(L('可唯一定位的故障数，当前 → 增设后：', 'Uniquely identifiable failures, current → planned: ') +
@@ -362,6 +374,9 @@ function observeDependencies(args) {
   }
   if (args.budget !== undefined && (!Number.isInteger(args.budget) || args.budget < 0 || args.budget > O.MAX_BUDGET)) {
     throw new Error('budget 必须是 0 到 ' + O.MAX_BUDGET + ' 的整数');
+  }
+  if (args.topK !== undefined && (!Number.isInteger(args.topK) || args.topK < 0 || args.topK > O.MAX_N)) {
+    throw new Error('topK / --top-k 必须是 0 到 ' + O.MAX_N + ' 的整数');
   }
   if (args.maxNodes !== undefined && (!Number.isInteger(args.maxNodes) || args.maxNodes < 1 || args.maxNodes > O.MAX_N)) {
     throw new Error('maxNodes 必须是 1 到 ' + O.MAX_N + ' 的整数');
@@ -399,6 +414,9 @@ function observeDependencies(args) {
   if (plan.reason === 'pinned') throw new Error('pinned / --pin 请指定图中可观测的非目标节点 ID');
   var out = Object.assign({version: PKG_VERSION, name: fromPath ? path.basename(path.resolve(args.path)) : 'DSL'}, plan);
   if (built.stats) out.scanStats = built.stats;
+  if (plan.status !== 'unsupported' && args.topK !== undefined) {
+    out.budgetPlan = O.budgetPlan(c, plan, args.topK);
+  }
   if (plan.status !== 'unsupported' && args.readings !== undefined) {
     out.match = O.match(c, plan, args.readings);
     if (out.match.status !== 'exact') throw new Error('readings 只能包含可观测节点，每个 id 只出现一次，ok 须为布尔值');
@@ -474,6 +492,7 @@ var MCP_TOOLS = [
           items: {type:'object', properties:{id:{type:'string'}, ok:{type:'boolean'}}, required:['id','ok']}
         },
         budget: { type: 'integer', minimum: 0, maximum: 5000000, description: 'Search work limit. Zero uses only initial bounds.' },
+        topK: { type: 'integer', minimum: 0, maximum: 250, description: 'Optional probe budget K to compute the most cost-effective K permanent probes.' },
         lang: { type: 'string', enum: ['plain', 'acad'] },
         maxNodes: { type: 'integer', minimum: 1, maximum: 250, description: 'Directory core size, default 80.' },
         includeTests: { type: 'boolean' },
@@ -614,7 +633,7 @@ function usage() {
     '  node agent-cli.js scan <dir> [--domain code|logic|workflow] [--scope entry|all|dirs] [--dirs a,b] [--mode linear|floor|adversarial] [--corr] [--include-tests] [--lang plain|acad] [--max-nodes 80] [--json|--report]',
     '  node agent-cli.js dsl  <file|-> [--domain logic|code|workflow] [--mode linear|floor|adversarial] [--corr] [--lang plain|acad] [--json|--report]',
     '  node agent-cli.js diff <before> <after> [--domain code|logic|workflow] [--corr] [--include-tests] [--json]',
-    '  node agent-cli.js observe <dir|file|-> [--pin ID]... [--ok ID]... [--down ID]... [--budget 1000000] [--scope entry|all|dirs] [--dirs a,b] [--include-tests] [--max-nodes 80] [--lang plain|acad] [--json|--report]',
+    '  node agent-cli.js observe <dir|file|-> [--pin ID]... [--ok ID]... [--down ID]... [--top-k K] [--budget 1000000] [--scope entry|all|dirs] [--dirs a,b] [--include-tests] [--max-nodes 80] [--lang plain|acad] [--json|--report]',
     '  node agent-cli.js --mcp    Start stdio MCP Server (tools: ' + MCP_TOOLS.map(function (t) { return t.name; }).join(', ') + ')'
   ].join('\n');
 }
@@ -649,6 +668,7 @@ function main(argv) {
     if (pos[1] === '-') opts.dsl = fs.readFileSync(0, 'utf8');
     else opts.path = pos[1];
     if (f.budget !== undefined) opts.budget = f.budget.trim() ? Number(f.budget) : NaN;
+    if (f['top-k'] !== undefined) opts.topK = f['top-k'].trim() ? Number(f['top-k']) : NaN;
     if (f['max-nodes'] !== undefined) opts.maxNodes = Number(f['max-nodes']);
     opts.pinned = f.pins;
     opts.readings = f.readings;
