@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1120">
+<title>逻辑审查器 · Logic Auditor</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand" title="Logic Auditor">
+    <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><circle cx="6" cy="8" r="3" fill="#38bdf8"/><circle cx="6" cy="24" r="3" fill="#38bdf8"/><circle cx="17" cy="16" r="3.4" fill="#f59e0b"/><circle cx="27" cy="16" r="3" fill="#f43f5e"/><path d="M8.6 9.5 14 14.3M8.6 22.5 14 17.7M20.4 16H24" stroke="#64748b" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+    <div><b>逻辑审查器</b><span data-plain="模拟失效 · 评估影响 · 优化结构" data-acad="Fault Injection · Worst-Case Survival W(k) · Counterfactual Surgery"></span></div>
+  </div>
+  <nav class="top-nav" aria-label="案例与输入">
+    <div class="lib" id="lib">
+      <button class="btn lib-btn" id="libBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="libMenu" title="内置案例：先动手模拟体验"><span aria-hidden="true">📚</span> 案例库 <span class="caret" aria-hidden="true">▾</span></button>
+      <div class="lib-menu" id="libMenu" role="menu" aria-label="内置案例" hidden></div>
+    </div>
+    <button class="btn primary home-btn" id="homeBtn" type="button" title="回到「输入你的内容」"><span aria-hidden="true">✍️</span> 输入你的内容</button>
+    <span class="now-case" id="nowCase" hidden></span>
+  </nav>
+  <div class="top-right">
+    <div class="seg" id="langSeg" role="group" aria-label="术语风格">
+      <button data-lang="plain" class="on">通俗</button><button data-lang="acad">学术</button>
+    </div>
+    <button class="btn sm intro-btn" id="introBtn" title="30 秒了解这个工具" aria-haspopup="dialog">? 介绍</button>
+    <button class="icon-btn" id="muteBtn" title="音效开关" aria-label="音效开关">🔊</button>
+  </div>
+</header>
+
+<main class="bench">
+  <!-- 左：输入通道 -->
+  <aside class="pane left" id="leftPane">
+    <div id="inputHome">
+      <header class="hero">
+        <span class="hero-kicker">从这里开始</span>
+        <h1 id="heroTitle">输入你的内容，立即开始体检</h1>
+        <p>主打团队协作流程、逻辑论证、制度设定与代码仓库的轻量结构体检；以可靠性理论和故障树分析为基础（本地离线计算）</p>
+      </header>
+      <div class="entries" id="entries" role="group" aria-label="选择输入方式">
+        <button class="entry" type="button" data-ch="code" aria-expanded="false" aria-controls="ch-code"><i aria-hidden="true">📦</i><span><b>扫代码<u> / GitHub</u></b><em>拖入本地目录，或粘贴公开 GitHub 仓库链接</em></span></button>
+        <button class="entry" type="button" data-ch="dsl" aria-expanded="false" aria-controls="ch-dsl"><i aria-hidden="true">✍️</i><span><b>写流程<u> / 贴逻辑</u></b><em>几行「谁 &lt;- 依赖谁」直接体检，带工作流 / 辩论模板</em></span></button>
+        <button class="entry" type="button" data-ch="byok" aria-expanded="false" aria-controls="ch-byok"><i aria-hidden="true">🤖</i><span><b>长文直提<u> (BYOK)</u></b><em>粘贴 SOP / 流程说明 / 法条 / 设定，自备模型一键抽图</em></span></button>
+      </div>
+      <p class="hint home-tip" id="homeTip">点上面任意一张卡片展开输入区。中间画布现在放的是一张示范图，可以先点击节点模拟失效；想看更多现成案例，点顶部「📚 案例库」。</p>
+
+    <section class="ch" id="ch-dsl" hidden>
+      <div class="row between">
+        <h2>写流程 / 贴逻辑</h2>
+        <button class="btn sm" id="dslHelpBtn" type="button">语法</button>
+      </div>
+      <p class="hint">一行一条 <code>谁 &lt;- 依赖谁</code>，边写边重算。不知道怎么起头？点一个模板改成你自己的：</p>
+      <div class="row gap wrap tpl">
+        <button class="btn sm" id="tplWorkflow" type="button" title="一键填入一个小团队协作流程，并切到「协作·工作流」手术库">🧑‍🤝‍🧑 协作流程示例</button>
+        <button class="btn sm" id="dslExample" type="button" title="一键填入一个辩论立论示例">🗣 辩论立论示例</button>
+      </div>
+      <div class="help" id="dslHelp" hidden>
+        <code>结论 &lt;- 前提1, 前提2</code> 默认 AND（缺一不可）<br>
+        <code>[or]</code> 任一前提即可 · <code>[target]</code> 要保住的目标<br>
+        <code>[risk:high]</code> 高危前提 · <code>[group:名字]</code> 分组 · <code>[note:说明]</code><br>
+        <code>A ~&gt; B</code> A 覆盖 / 废止 B · <code>#</code> 注释<br>
+        不标 <code>[target]</code> 时，自动把「没有下游的终端节点」当目标。<br>
+        工作流：首行写 <code># domain: workflow</code>；「B 要等 A」写 <code>B &lt;- A</code>，代班 / 任一人可批用 <code>[or]</code>，同时区 / 同工具标同一个 <code>[group:…]</code>。
+      </div>
+      <div class="editor">
+        <pre class="gutter" id="dslGutter" aria-hidden="true">1</pre>
+        <textarea id="dsl" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="DSL 编辑器"></textarea>
+      </div>
+      <div class="dsl-status" id="dslStatus"></div>
+      <ul class="errors" id="dslErrors"></ul>
+      <div class="bridge">
+        <h3>把 SOP / 流程说明 / 法条 / 小说 / 辩论稿变成 DSL</h3>
+        <p class="hint">复制下面的提示词，连同你的文本发给任意 AI，把它回复的代码块粘回上面的编辑器。</p>
+        <button class="btn" id="copyPrompt">📋 复制 AI 提图提示词</button>
+        <details><summary>预览提示词</summary><pre class="prompt" id="promptPreview"></pre></details>
+      </div>
+    </section>
+
+    <section class="ch" id="ch-code" hidden>
+      <h2>扫代码 / GitHub</h2>
+      <p class="hint">轻量正则解析 JS/TS、Python、Java、Rust 的内部 <code>import / require / use</code>。文件 A 引用 B，即「A 依赖 B」；默认把没人引用的文件视为入口目标，扫完后可在下方「目标口径」里改成按目录（细到二级子目录）保护。</p>
+      <h3>本地文件夹（离线，零上传）</h3>
+      <label class="drop" id="dropZone" tabindex="0">
+        <input type="file" id="dirInput" webkitdirectory directory multiple hidden>
+        <b>📁 选择或拖入一个代码目录</b>
+        <span>文件只在本浏览器内读取，不发往任何服务器</span>
+      </label>
+      <h3>公开 GitHub 仓库</h3>
+      <form id="ghForm" class="gh">
+        <input id="ghRepo" placeholder="owner/repo 或完整 GitHub URL" autocomplete="off" spellcheck="false" aria-label="仓库">
+        <div class="row gap">
+          <input id="ghBranch" placeholder="分支（可选）" autocomplete="off" spellcheck="false" aria-label="分支">
+          <input id="ghDir" placeholder="子目录（可选）" autocomplete="off" spellcheck="false" aria-label="子目录">
+        </div>
+        <button class="btn primary" id="ghBtn" type="submit">扫描仓库</button>
+        <p class="hint">仅在点击后访问 api.github.com 与 raw.githubusercontent.com（匿名额度每小时 60 次，一次扫描用 1–2 次）。</p>
+      </form>
+      <div class="progress" id="scanProgress" hidden><div class="bar"><i id="scanBar"></i></div><span id="scanText"></span></div>
+      <div class="scan-report" id="scanReport"></div>
+      <div class="scope" id="scopeBox" hidden></div>
+    </section>
+
+    <section class="ch" id="ch-byok" hidden>
+      <h2>长文直提（自带密钥）</h2>
+      <p class="hint">可选功能。不想填密钥？去「写流程 / 贴逻辑」复制提示词，手动发给任何 AI 也一样。</p>
+      <details class="byok" id="byokBox" open>
+        <summary>接口设置（OpenAI 兼容）</summary>
+        <label>Base URL<input id="byokBase" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false"></label>
+        <label>API Key<input id="byokKey" type="password" placeholder="只存在本标签页的 sessionStorage" autocomplete="off" spellcheck="false"></label>
+        <label>Model<input id="byokModel" placeholder="模型名" autocomplete="off" spellcheck="false"></label>
+        <div class="row gap"><button class="btn sm" id="byokForget" type="button">清除本页保存的密钥</button><span class="hint" id="byokSaved"></span></div>
+        <p class="hint">密钥仅保存在 sessionStorage：不写入磁盘文件、不进导出、关闭标签页即消失。请求从你的浏览器直连你填写的地址。</p>
+      </details>
+      <textarea id="byokText" class="long" placeholder="把 SOP、流程说明、会议纪要、法条、小说设定、辩论稿粘到这里…" aria-label="长文"></textarea>
+      <div class="row between"><span class="hint" id="byokCount">0 字</span><button class="btn primary" id="byokRun">抽取为 DSL</button></div>
+      <div class="scan-report" id="byokReport"></div>
+    </section>
+    </div>
+
+    <section class="ch" id="ch-specimen" hidden>
+      <button class="back" id="backHome" type="button">← 输入你的内容</button>
+      <h2 id="spTitle"></h2>
+      <p class="blurb" id="spBlurb"></p>
+      <div class="views" id="spViews"></div>
+      <h3>彩蛋按钮</h3>
+      <div class="eggs" id="eggs"></div>
+      <div id="cardDock"></div>
+    </section>
+
+    <details class="legend-box" id="legendBox" open>
+      <summary>图例</summary>
+      <ul class="legend">
+        <li><i class="lg root"></i><span data-plain="基础前提（不依赖其他节点）" data-acad="Root Premise (in-degree 0)"></span></li>
+        <li><i class="lg mid"></i><span data-plain="中间环节" data-acad="Intermediate Node (AND Gate)"></span></li>
+        <li><i class="lg target"></i><span data-plain="要保住的目标" data-acad="Target Set T"></span></li>
+        <li><i class="lg or"></i><span data-plain="备用冗余（满足其一即可）" data-acad="Monotone Disjunction (OR Gate)"></span></li>
+        <li><i class="lg cyc"></i><span data-plain="循环依赖" data-acad="Non-Trivial SCC (Feedback Cycle)"></span></li>
+        <li><i class="lg dead"></i><span data-plain="已模拟失效 / 受影响" data-acad="Injected Fault / Propagated Failure"></span></li>
+        <li><i class="lg dorm"></i><span data-plain="被新条文取代的旧条文" data-acad="Overridden (Non-Monotone Patch)"></span></li>
+      </ul>
+      <p class="hint">点击任意节点模拟失效，再点一次恢复。可以同时模拟多个节点。</p>
+    </details>
+  </aside>
+
+  <!-- 中：图谱画布 -->
+  <section class="stage" id="stage">
+    <div class="toolbar">
+      <div class="search"><input id="search" placeholder="搜索节点…" autocomplete="off" spellcheck="false" aria-label="搜索节点"><ul id="searchList" hidden></ul></div>
+      <div class="row gap tools">
+        <button class="icon-btn" id="zoomOut" title="缩小" aria-label="缩小">−</button>
+        <button class="icon-btn" id="zoomIn" title="放大" aria-label="放大">+</button>
+        <button class="icon-btn" id="zoomFit" title="居中适配" aria-label="居中适配">⤢</button>
+        <button class="btn sm" id="resetBtn" disabled title="恢复所有模拟失效的节点">↺ 复原</button>
+        <button class="btn sm" id="undoBtn" disabled title="还没有采纳过改动">↩ 撤销</button>
+      </div>
+    </div>
+    <div class="statusbar" id="statusbar" aria-live="polite"></div>
+    <div class="preview-banner" id="previewBanner" hidden></div>
+    <svg id="graph" role="img" aria-label="逻辑依赖图谱">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1.5 9 5 0 8.5z" fill="#3b4a66"/></marker>
+        <marker id="arrHot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1.5 9 5 0 8.5z" fill="#38bdf8"/></marker>
+        <marker id="arrDead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1.5 9 5 0 8.5z" fill="#f43f5e"/></marker>
+        <marker id="arrCut" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse"><path d="M0 1.5 9 5 0 8.5z" fill="#ff5a6e"/></marker>
+        <marker id="arrNew" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse"><path d="M0 1.5 9 5 0 8.5z" fill="#34f5b0"/></marker>
+        <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      </defs>
+      <g id="vp"><g id="gEdges"></g><g id="gNodes"></g><g id="gOverlay"></g></g>
+    </svg>
+    <div class="empty" id="emptyState" hidden>图是空的：在左侧写一行 <code>结论 &lt;- 前提</code> 试试。</div>
+    <div class="inspector" id="inspector" hidden></div>
+    <div class="egg-card" id="eggCard" hidden></div>
+    <div class="change-card" id="changeCard" role="region" aria-label="本次改动说明" aria-live="polite" hidden></div>
+    <div class="tip" id="tip" hidden></div>
+  </section>
+
+  <div id="cardDockM"></div>
+
+  <!-- 右：三标签面板 -->
+  <aside class="pane right" id="rightPane">
+    <div class="tabs" id="panelTabs" role="tablist">
+      <button data-tab="dash" class="on" data-plain="体检" data-acad="Diagnostics"></button>
+      <button data-tab="surgery" data-plain="手术单" data-acad="Surgery"></button>
+      <button data-tab="pref" data-plain="偏好分析" data-acad="Inverse Pref. P(G)" title="偏好分析 · Inverse Preference Inference P(G)"></button>
+    </div>
+    <section class="tab" id="tab-dash"></section>
+    <section class="tab" id="tab-surgery" hidden></section>
+    <section class="tab" id="tab-pref" hidden></section>
+  </aside>
+</main>
+
+<footer class="foot">
+  <div class="row gap wrap">
+    <button class="btn sm" id="expDsl">⬇ 导出 DSL</button>
+    <button class="btn sm" id="expJson">⬇ 导出 JSON</button>
+    <label class="btn sm">⬆ 导入图谱<input type="file" id="impFile" accept=".txt,.dsl,.json,.md,text/plain,application/json" hidden></label>
+    <button class="btn sm primary" id="copyReport" type="button" title="生成一份平实的中文分析报告并复制，可直接粘贴发给朋友或同事">📋 复制分析报告</button>
+  </div>
+  <p class="boundary">适用边界：仅分析给定依赖图的结构传播与容错韧性，不判定命题真伪、法律正义、代码业务正确性或文学优劣。</p>
+</footer>
+<div class="toast" id="toast" hidden></div>
+
+<div class="modal" id="introModal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="introTitle">
+    <button class="modal-x" id="introClose" data-close aria-label="关闭">✕</button>
+    <h2 id="introTitle">逻辑审查器 · 30 秒了解</h2>
+    <section>
+      <h3><i>1</i>这个工具做什么</h3>
+      <p>把代码仓库、团队协作流程、数学证明、法律条文、辩论立论、小说设定都看成一张<b>「依赖关系图」</b>：每个节点依赖它的上游。点击任意节点模拟它失效，工具会算出哪些目标受影响、最坏情况下还能保住多少（最坏情况保留曲线），并给出<b>可以当场验证</b>的结构优化方案。</p>
+    </section>
+    <section>
+      <h3><i>2</i>五类常见用途</h3>
+      <ul>
+        <li><b>代码 / GitHub 仓库</b>：找出循环依赖、过度集中节点，以及“一个文件出问题、所有入口都受影响”的捆绑式入口。</li>
+        <li><b>协作 / 工作流</b>：把 SOP、发版流程、审批链写成「谁等谁」，找出反复返工的循环、所有事情都经过同一个人的中间转发环节，以及没有备用方案的关键岗位；还可以查看同一时区同时离线时会影响多少目标。</li>
+        <li><b>数学证明</b>：找出一旦不成立就影响全局的关键引理，看哪条较强的假设用得过早。</li>
+        <li><b>法条 / 辩论</b>：找出“全部结论都依赖它”的前提，以及循环论证（A 依赖 B、B 又依赖 A）。</li>
+        <li><b>小说 / 游戏设定</b>：修改一条设定之前，先看它会影响多少情节。</li>
+      </ul>
+    </section>
+    <section>
+      <h3><i>3</i>和普通画图 / 依赖工具有什么不同</h3>
+      <p>它的核心算法不是凭经验打分，而是<b>以可靠性理论和故障树分析为基础</b>，具体推导见配套研究笔记第 XVI–XXV 册（独特之处在于：<b>带数学证明的无损判定</b>、<b>在副本上当场验证改法</b>、<b>第 XXV 册保权入口拆分</b>，以及算不出证明就诚实标“待核验”；想看公式和术语，点右上角「学术」）：</p>
+      <ul>
+        <li>① <b>最坏情况保留曲线</b>：至多 k 个节点失效时（k 是上限，不是“恰好 k 个”，取其中最坏的组合），最少还能保住多少目标。</li>
+        <li>② 区分<b>「无损优化」</b>（无副作用、各项核心指标均不退步）与<b>「权衡方案」</b>（有得也有失，取决于你的偏好），并从结构反推设计者的偏好。</li>
+        <li>③ 每个优化方案都<b>在图的副本上实际执行一遍再重算</b>，多数方案改动前后保护的是同一批目标；拆分类方案会把一个目标拆成几个子目标，目标总数随之变化，界面会写出前后两个分数。数字口径：最坏情况保留曲线在规模允许时逐一枚举（精确值），图较大时部分档位是近似值并有标注；平均保留率默认是 1500 轮固定种子抽样的估算值，只有做无损认证时才按分数精确计算。</li>
+      </ul>
+    </section>
+    <section>
+      <h3><i>4</i>v1.6 新增：默认严格口径与保权入口拆分</h3>
+      <ul>
+        <li><b>默认按严格数学标准核验</b>：打开工具看到的每条结论都带证明或明确边界。手术单里的「严格证明口径」开关默认开启，关闭后可对比旧版 v1.3 的宽松口径。</li>
+        <li><b>保权入口拆分</b>（研究笔记第 XXV 册）：把一个入口拆成几个子入口后，目标个数变多，直接比较前后“保住了几分之几”并不公平。新的保权口径把原入口的权重均分给各子入口（总权重不变）再比较：满足条件时，由折叠定理可证最坏情况不会变差。</li>
+        <li><b>如实保留边界</b>：拆分一定会多出入口节点，所以即使保权可靠性获证，也只显示「保权可靠性获证 · 需新增入口」，不会标成绿色的无损优化；如果下游要同时等待多个子入口，平均保留率可能下降，界面会用精确数字写明。</li>
+      </ul>
+    </section>
+    <section>
+      <h3><i>5</i>v1.5 新增：看得懂、照着做</h3>
+      <ul>
+        <li><b>行动清单</b>：每个方案都写明「当前问题 → 具体改法 → 改动效果」，全部使用图中的真实名称。</li>
+        <li><b>改动说明与撤销</b>：采纳方案后，画布下方会列出刚才改了什么；工具栏的「↩ 撤销」可以逐步还原。</li>
+        <li><b>复制分析报告</b>：页面底部一键复制一份平实的中文报告，可直接粘贴发给同事。</li>
+        <li><b>偏好快速校准</b>：不确定选哪种排序偏好时，在「偏好分析」里回答 3–5 道二选一的小题，自动给出推荐。</li>
+      </ul>
+    </section>
+    <section>
+      <h3><i>6</i>适用边界</h3>
+      <p>只分析<b>依赖关系，以及一个节点失效会影响谁</b>。它不评判命题真伪、法律是否正当、代码业务是否正确，也不评价文字优劣。</p>
+    </section>
+    <div class="modal-foot"><span class="dim">按 Esc 或点击空白处关闭</span><button class="btn primary sm" data-close>开始体检</button></div>
+  </div>
+</div>
+
+<div class="modal" id="quizModal" hidden>
+  <div class="modal-card quiz-card" role="dialog" aria-modal="true" aria-labelledby="quizTitle">
+    <button class="modal-x" data-close aria-label="关闭">✕</button>
+    <h2 id="quizTitle">偏好快速校准</h2>
+    <p class="hint">每题二选一，按第一感觉作答即可。回答一致时 3 题得出结果；出现犹豫或前后不一致时，会自动追加 1–2 题确认。</p>
+    <div id="quizBody"></div>
+  </div>
+</div>
+
+<div class="modal" id="reportModal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="reportTitle">
+    <button class="modal-x" data-close aria-label="关闭">✕</button>
+    <h2 id="reportTitle">分析报告</h2>
+    <p class="hint">当前浏览器未允许自动复制。下面的报告已全选，请按 Ctrl+C（Mac 为 ⌘C）复制。</p>
+    <textarea id="reportText" class="report-text" readonly spellcheck="false" aria-label="分析报告全文"></textarea>
+    <div class="modal-foot"><span class="dim">按 Esc 或点击空白处关闭</span><button class="btn primary sm" data-close>关闭</button></div>
+  </div>
+</div>
+
+<script src="engine.js"></script>
+<script src="presets.js"></script>
+<script src="scanner.js"></script>
+<script src="explainer.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
