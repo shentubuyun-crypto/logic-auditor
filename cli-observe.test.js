@@ -251,6 +251,33 @@ const bothSuspect = JSON.parse(cli(['observe','-','--suspect','gateway','--suspe
 assert(bothSuspect.match.prioritized.length >= 3);
 assert.equal(bothSuspect.match.prioritized[0].explained, 2);
 
+// Regression: Dify-style depends_on required: false for unenabled optional services (block + flow map)
+const difyStyle = [
+  'services:',
+  '  db:',
+  '    image: postgres',
+  '  redis:',
+  '    image: redis',
+  '  api:',
+  '    depends_on:',
+  '      db:',
+  '        condition: service_healthy',
+  '      redis:',
+  '        condition: service_started',
+  '        required: false',
+  '      weaviate:',
+  '        condition: service_started',
+  '        required: false',
+  '      qdrant: { condition: service_started, required: false }',
+  '  worker:',
+  '    depends_on: { db: {}, milvus: { required: false } }'
+].join('\n');
+const difyParsed = SC.parseConfigYAML(difyStyle, 'docker-compose.yml');
+assert.deepEqual(difyParsed.graph.nodes.map(n => n.id).sort(), ['api', 'db', 'redis', 'worker']);
+assert.deepEqual(difyParsed.graph.nodes.find(n => n.id === 'api').deps.slice().sort(), ['db', 'redis']);
+assert.deepEqual(difyParsed.graph.nodes.find(n => n.id === 'worker').deps, ['db']);
+assert.equal(difyParsed.stats.edges, 3);
+
 // Verify Web UI YAML paste detection & auto-convert
 const appJs = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
 assert(/!\s*\/<-|←|<—|⇐|~>\/\.test\(raw\)\s*&&\s*SC\.looksLikeConfigYAML/.test(appJs),

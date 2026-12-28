@@ -2106,6 +2106,7 @@
     }
     if (kind === 'docker-compose') {
       var svcNets = Object.create(null), netCounts = Object.create(null);
+      var defined = Object.create(null), optionalEdge = Object.create(null);
       var addSvcNet = function (svc, net) {
         net = unquoteYaml(net);
         if (net === '<<') { unexp.merges++; return; }
@@ -2144,7 +2145,7 @@
           if (sname === '<<') { unexp.merges++; curSvc = ''; continue; }
           if (!sname || sname.indexOf('x-') === 0) { curSvc = ''; continue; }
           curSvc = sname; propIndent = -1;
-          ensureNode(curSvc);
+          ensureNode(curSvc); defined[curSvc] = true;
           svcNets[curSvc] = svcNets[curSvc] || [];
           var svcVal = sm[2] ? sm[2].trim() : '';
           if (isYamlAlias(svcVal)) unexp.aliases++;
@@ -2155,7 +2156,16 @@
               var dv = inlineSvc[dk]; if (!dv) return;
               var stripA = function (x) { x = unquoteYaml(x); return (dk !== 'depends_on' && x.indexOf(':') > 0) ? x.split(':')[0].trim() : x; };
               if (dv[0] === '[') parseYamlFlowList(dv).forEach(function (x) { addDep(curSvc, stripA(x)); });
-              else if (dv[0] === '{') { var dm2 = parseYamlFlowMap(dv); if (dm2) Object.keys(dm2).forEach(function (k) { addDep(curSvc, k); }); }
+              else if (dv[0] === '{') {
+                var dm2 = parseYamlFlowMap(dv);
+                if (dm2) Object.keys(dm2).forEach(function (k) {
+                  addDep(curSvc, k);
+                  if (dk === 'depends_on' && dm2[k] && dm2[k][0] === '{') {
+                    var subI = parseYamlFlowMap(dm2[k]);
+                    if (subI && /^false$/i.test(unquoteYaml(subI.required || ''))) optionalEdge[curSvc + '\0' + unquoteYaml(k)] = true;
+                  }
+                });
+              }
               else addDep(curSvc, stripA(dv));
             });
             if (inlineSvc.network_mode) {
@@ -2199,9 +2209,13 @@
             if (fm.map) {
               noteFlowUnexp(fm.map);
               Object.keys(fm.map).forEach(function (depK) {
-                addDep(curSvc, stripAlias(depK));
+                var cleanDepK = stripAlias(depK);
+                addDep(curSvc, cleanDepK);
                 if (pkey === 'depends_on' && fm.map[depK] && fm.map[depK][0] === '{') {
                   var subM = parseYamlFlowMap(fm.map[depK]);
+                  if (subM && /^false$/i.test(unquoteYaml(subM.required || ''))) {
+                    optionalEdge[curSvc + '\0' + cleanDepK] = true;
+                  }
                   if (subM && subM.condition) {
                     var ndF = ensureNode(curSvc), tagF = depK + ' (' + unquoteYaml(subM.condition) + ')';
                     ndF.note = ndF.note ? (ndF.note.indexOf(tagF) < 0 ? ndF.note + ', ' + tagF : ndF.note) : 'depends_on: ' + tagF;
@@ -2224,9 +2238,17 @@
                 if (dm) {
                   curDep = unquoteYaml(dm[1]);
                   if (curDep === '<<') unexp.merges++;
-                  else if (curDep) addDepTracked(curSvc, curDep);
+                  else if (curDep) {
+                    addDepTracked(curSvc, curDep);
+                    var dInline = dm[2] ? dm[2].trim() : '';
+                    if (pkey === 'depends_on' && dInline[0] === '{') {
+                      var subD = parseYamlFlowMap(dInline);
+                      if (subD && /^false$/i.test(unquoteYaml(subD.required || ''))) optionalEdge[curSvc + '\0' + curDep] = true;
+                    }
+                  }
                 }
               } else if (pkey === 'depends_on' && curDep) {
+                if (/^required\s*:\s*false\b/i.test(cL.text)) optionalEdge[curSvc + '\0' + curDep] = true;
                 var cm = cL.text.match(/^condition\s*:\s*(.+)$/);
                 if (cm) {
                   var cond = unquoteYaml(cm[1]), nd = ensureNode(curSvc);
@@ -2267,6 +2289,16 @@
           }
         }
       }
+      // 过滤未在 services 中启用、且仅以 required: false 引用的可选依赖（如 Dify 多数据库配置）
+      var keptTarget = Object.create(null);
+      nodes.forEach(function (nd) {
+        nd.deps = nd.deps.filter(function (d) {
+          var keep = defined[d] || !optionalEdge[nd.id + '\0' + d];
+          if (keep) keptTarget[d] = true;
+          return keep;
+        });
+      });
+      nodes = nodes.filter(function (nd) { return defined[nd.id] || keptTarget[nd.id]; });
       // 优先把多个服务共用的网络标为 group（支持同组共因冲击模拟）
       nodes.forEach(function (nd) {
         var nets = svcNets[nd.id] || [];
