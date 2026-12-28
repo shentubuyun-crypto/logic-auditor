@@ -116,16 +116,20 @@
       if (!state.a) scan([]);
       const a = state.a;
       if (a.status === 'unsupported') return context() + problem(a.reason);
-      const n = a.faults.length, exact = a.status === 'exact', sw = a.stepwise || { max: 0, avg: 0 };
+      const n = a.faults.length, exact = a.status === 'exact', sw = a.stepwise || { max: 0, avg: 0 }, hasResidual = a.after.groups.length > 0;
       const title = sw.max
-        ? L('出故障时，最多查 ' + sw.max + ' 次就能找到', 'At most ' + sw.max + ' checks to locate a fault')
+        ? (hasResidual
+          ? L('出故障时，最多查 ' + sw.max + ' 次，剩下不超过 ' + a.after.largest + ' 种可能', 'At most ' + sw.max + ' checks, narrowing to ≤ ' + a.after.largest + ' possibilities')
+          : L('出故障时，最多查 ' + sw.max + ' 次就能找到', 'At most ' + sw.max + ' checks to locate a fault'))
         : L('无需额外观测点', 'No extra sensors needed');
       const subBadge = sw.max
         ? badge(L('平均 ' + sw.avg.toFixed(1) + ' 次', 'Avg ' + sw.avg.toFixed(1)), 'cyan')
         : badge(L('已达上限', 'At limit'), 'green');
       let h = context() + '<div class="tr-hero"><div class="tr-row"><strong>' + title + '</strong>' + subBadge + '</div>' +
         (sw.max
-          ? '<p class="tr-muted">' + L('按下方「逐步反查」依次核对即可。若想平时一次装齐固定监控（无需逐步查），', 'Follow step-by-step checks below. To distinguish all faults upfront without follow-up checks, ') +
+          ? '<p class="tr-muted">' + (hasResidual
+              ? L('按下方「逐步反查」依次核对即可。若想平时一次装齐固定监控达到可区分上限，', 'Follow step-by-step checks below. To reach the localization limit upfront without follow-up checks, ')
+              : L('按下方「逐步反查」依次核对即可。若想平时一次装齐固定监控（无需逐步查），', 'Follow step-by-step checks below. To distinguish all faults upfront without follow-up checks, ')) +
             (exact
               ? L('最少还需装 <b>' + a.upper + '</b> 个点（已证最少）。', 'add at least <b>' + a.upper + '</b> sensors (minimum proven).')
               : L('可行方案为 <b>' + a.upper + '</b> 个点（最少在 ' + a.lower + '–' + a.upper + ' 之间）。', 'a feasible plan adds <b>' + a.upper + '</b> sensors (bounds ' + a.lower + '–' + a.upper + ').')) + '</p>'
